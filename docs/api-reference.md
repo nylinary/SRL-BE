@@ -22,8 +22,8 @@ Logout is client-side (drop the token). There is no server session to revoke.
 |--------|------|:---:|-------|
 | GET | `/api/config` | 🔓 | Static: ratings, retention, algorithm |
 | GET | `/api/index` | 🔐 | Theme/subtheme tree with counts for the filters |
-| POST | `/api/questions/random` | 🔐 | Body `{theme?, subtheme?, answered_only, mode, exclude[]}`; picks the next card (FSRS order). `404` if the pool is empty |
-| POST | `/api/reviews` | 🔐 | Body `{question_id, rating:1–4}`; grades a card, advances FSRS |
+| POST | `/api/questions/random` | 🔐 | Body `{theme?, subtheme?, answered_only, mode, exclude[]}`; picks the next card (FSRS order) among **legacy, unarchived** cards only — atoms have their own picker below. `404` if the pool is empty |
+| POST | `/api/reviews` | 🔐 | Body `{question_id, rating:1–4}`; grades any card — a legacy card or an atom — and advances FSRS (`reviews.source='direct'`) |
 | GET | `/api/stats` | 🔐 | Per-card aggregates + `orphaned` flag |
 
 ## Cards
@@ -55,6 +55,74 @@ A per-user tree of documents/extracts; cards are minted from extracts. See `docs
 | PATCH | `/api/reading/items/{id}` | 🔐 | Update `{title?, content?}`. `404` if not yours |
 | DELETE | `/api/reading/items/{id}` | 🔐 | Delete the item **and its whole subtree** → `{deleted:n}`. `404` if not yours |
 | POST | `/api/reading/items/{id}/card` | 🔐 | Make a card from the extract `{question, answer?, theme?, subtheme?, tags?}`. `question`/`answer` are ProseMirror docs (plain strings also accepted and wrapped); `answer` defaults to the extract text when empty. `source_extract_id` is set. **`429`** over the daily limit |
+
+## Knowledge & study (the rework)
+
+Routes live in `knowledge_api.py`; the mechanics are in [REWORK.md § 6](REWORK.md),
+[pipeline.md](pipeline.md#running-it-from-the-api) and
+[spaced-repetition.md](spaced-repetition.md#atoms-which-card-comes-next). Everything is
+scoped to the caller: another owner's id answers `404`.
+
+### Sources and pipeline runs
+
+| Method | Path | Auth | Notes |
+|--------|------|:---:|-------|
+| GET | `/api/sources` | 🔐 | Newest first → `{sources:[{id, kind, title, chars, created_at, run}]}`; `run` is the latest run or `null` |
+| POST | `/api/sources` | 🔐 | `{title?, text}` → `201` source. `400` empty · `413` over 200 000 characters |
+| POST | `/api/sources/from-card` | 🔐 | `{card_id}` → the card's answer as Markdown becomes material (`kind='legacy_card'`). `201`, or `200` with the existing source if that card was already ingested. `400` if the card has no answer |
+| POST | `/api/sources/from-reading` | 🔐 | `{item_id}` → a reading document/extract becomes material. `201` |
+| GET | `/api/sources/{id}` | 🔐 | The source with `text`, the stored `plan` (or `null`), `produced` (below) and all its `runs` |
+| POST | `/api/sources/{id}/runs` | 🔐 | Queue the pipeline over it → `202 {…run, created:true}`. If a run of this source is already pending/running/waiting → `200` with **that** run, `created:false`. `503` if no LLM provider is configured |
+| GET | `/api/runs/{id}` | 🔐 | The run plus `produced` — poll this |
+| POST | `/api/runs/{id}/retry` | 🔐 | Queue a `failed`, `waiting` or `done` run again (steps resume from their output, so nothing is redone). `409` while it is pending/running |
+
+A **run**: `{id, source_id, status, passes, last_pass, waiting_on, error, created_at,
+started_at, finished_at}`. `status` is `pending` → `running` → `done` | `waiting` (handoff
+answers outstanding; moves on by itself once one appears) | `failed`. `last_pass` is
+`{ran:{step:n}, skipped:{step:n}, errors:[…], waiting, calls, usd, usd_estimated, seconds,
+provider}`. `waiting_on` is a count.
+
+**`produced`**: `{topics, passages, facts, atoms, atoms_archived, synthesis}` — what this
+source has turned into so far. Topics are counted where the source created them; a topic
+reused from another source counts there.
+
+### Topics and atoms
+
+| Method | Path | Auth | Notes |
+|--------|------|:---:|-------|
+| GET | `/api/topics` | 🔐 | Every topic → `{topics:[{id, title, scope, parents[], source_id, position, facts, core_facts, atoms, new, due, learned, synthesis_card_id}]}`. `parents` are `part_of` targets; `learned` = atoms in FSRS `Review` state |
+| GET | `/api/topics/{id}` | 🔐 | The topic page: `parents[]`/`children[]` (`{id,title}`), `passages[]` (`{id, position, heading, text, html}`, in order — the topic's text), `facts[]` and `synthesis` (below) |
+| GET | `/api/atoms/{id}` | 🔐 | One atom as the study screen shows it (below). `404` for a card that is not `kind='atomic'` |
+
+A **fact** on the topic page: `{id, statement, importance, passage_id, topics, atoms[],
+has_live_atom}` — `topics` is how many topics share it (2+ is the overlap the graph is
+built from), `atoms[]` is `{id, question_text, archived, state, due}`. Facts with **no**
+live atom are listed too (`has_live_atom:false`): the `detail` facts the pipeline chose
+not to card (Р27) and those whose card the critic archived.
+
+`synthesis` is `null` or `{card_id, question_text, unlocked, points:[{id, label, fact_id,
+has_live_atom, miss_streak, last_outcome}]}` — read-only until stage 4; `has_live_atom`
+flags a point whose fact has no atom to fall back on (Р24).
+
+### Study
+
+| Method | Path | Auth | Notes |
+|--------|------|:---:|-------|
+| POST | `/api/study/next` | 🔐 | Body `{topic_id?, exclude[], tz_offset_minutes}` → `{reason, card, intro, counts}`. Grade the card with `POST /api/reviews` |
+
+- `topic_id` limits the pool to that topic **and its subtopics** (`part_of`, cycle-safe);
+  `404` if unknown.
+- `exclude` — the card on screen. `tz_offset_minutes` — minutes **east** of UTC (Moscow
+  `180`; that is `-new Date().getTimezoneOffset()`), so the daily limit counts the
+  owner's calendar day.
+- `reason`: `due` · `new` · `ahead` (nothing due, no new left today, shown early within
+  `LEARN_AHEAD_MINUTES`) · `none` (session over: `card` is `null`).
+- `card` (also the shape of `GET /api/atoms/{id}`): `{id, kind, topic_id, fact_id,
+  question_html, question_text, answer_html, progress, preview, archived, fact, passage,
+  topic}` — `fact` and `passage` are what the atom was cut from, for after the answer.
+- `intro` is set when `card` is the first atom of a topic nobody has started:
+  `{topic_id, title, scope, passages[]}` — show it before the card.
+- `counts`: `{due, new_available, new_today, new_limit, new_left, next_due_at}`.
 
 ## Optimizer (per user)
 

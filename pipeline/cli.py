@@ -5,6 +5,7 @@
     uv run python -m pipeline pending                   # what is waiting for an answer
     uv run python -m pipeline show <source-id>          # what the run produced
     uv run python -m pipeline cost                      # tokens and projected money
+    uv run python -m pipeline worker [--once]           # process runs queued by the API
 
 No UI, on purpose: stage 2 exists to judge the *output*, and a screen would only get in
 the way of reading it. ``run`` is safe to repeat — it does the work that is still
@@ -337,6 +338,41 @@ def cmd_neighbours(args) -> int:
     return 0
 
 
+def cmd_worker(args) -> int:
+    """The jobs worker as its own process — for when the web runs with JOBS_WORKER=0.
+
+    Claims queued runs (``POST /api/sources/{id}/runs``) for **every** owner, so it takes
+    no ``--user``. ``--once`` processes at most one run and exits, which is also how a
+    handoff driver can advance a queued run by hand.
+    """
+    import logging
+    import time
+
+    from gitbook.models import make_engine
+    from pipeline.worker import Worker
+
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+    load_dotenv(BASE_DIR / ".env")
+    settings = Settings.from_env()
+    worker = Worker(settings, make_engine(settings.database_url))
+    if args.once:
+        job = worker.run_once()
+        if job is None:
+            print("nothing queued")
+            return 0
+        print(f"run {job.id}: {job.status}")
+        for key, value in ((job.payload or {}).get("last_pass") or {}).items():
+            print(f"  {key}: {value}")
+        return 0
+    print(f"worker polling every {settings.job_poll_seconds}s (Ctrl-C stops)")
+    try:
+        while True:
+            if worker.run_once() is None:
+                time.sleep(settings.job_poll_seconds)
+    except KeyboardInterrupt:
+        return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m pipeline", description=__doc__,
@@ -379,6 +415,10 @@ def main(argv: list[str] | None = None) -> int:
     eight.add_argument("-q", "--quiet", action="store_true",
                        help="counts only, no pairs")
     eight.set_defaults(func=cmd_neighbours)
+
+    nine = sub.add_parser("worker", help="process queued runs (every owner)")
+    nine.add_argument("--once", action="store_true", help="at most one run, then exit")
+    nine.set_defaults(func=cmd_worker)
 
     args = parser.parse_args(argv)
     return args.func(args)

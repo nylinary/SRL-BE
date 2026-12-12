@@ -1,0 +1,257 @@
+"""Picking the next card: FSRS decides *when*, session discipline decides *which*.
+
+Stage 3 of ``docs/REWORK.md`` (§ 6.4), documented for people in
+``docs/spaced-repetition.md``. The old picker (``POST /api/questions/random``) takes a
+flat pool of big cards in due order; atoms need more than that, because a topic is now
+dozens of small cards that only make sense learnt in order:
+
+1. **Due first.** Every atom whose FSRS due time has passed, oldest due first. Reviews
+   are never held back by the daily limit — skipping a due card is what breaks FSRS.
+2. **Then new atoms, at most ``DAILY_NEW_ATOMS`` per local day.** The day is the
+   owner's calendar day: the client sends its UTC offset, because "20 a day" counted
+   over a rolling 24 hours drifts with the time of day one studies.
+3. **New atoms in teaching order:** a topic already started before a fresh one; then
+   topic position; inside a topic, passage order, then card order. A topic whose
+   ``prerequisite`` still has new atoms waits (Р32: an edge ``from → to`` of kind
+   ``prerequisite`` reads "*from* needs *to*", the same direction as ``part_of``).
+4. **No two cards of one passage in a row** — Anki's "bury siblings", for the same
+   reason: the second card is answered from the first one's afterglow, not from memory.
+5. **Learn ahead.** With nothing due and no new atom left today, a card due within
+   ``LEARN_AHEAD_MINUTES`` is shown now instead of making the owner wait out a
+   ten-minute learning step.
+
+And one thing the response *adds*: before the first atom of a topic nobody has started,
+the topic's own text comes with the card (``intro``) — "read this in two minutes" — so
+the atoms land on an explanation rather than out of nowhere.
+
+Only ``kind='atomic'`` cards are picked here. Synthesis, bridge and table-of-contents
+cards join in stages 4–5, through their unlock rules; :func:`choose` takes a pool and
+does not care what built it.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy import func, or_
+from sqlmodel import Session, select
+
+from .knowledge import Fact, Passage, Topic, TopicEdge
+from .models import Card, Review
+
+
+@dataclass(frozen=True)
+class Atom:
+    """What the picker needs to know about one atomic card."""
+
+    id: str
+    topic_id: str | None
+    passage_id: str | None
+    passage_position: float = 0.0
+    position: float = 0.0
+    created_at: float = 0.0
+
+
+@dataclass
+class Choice:
+    atom: Atom | None
+    reason: str                  # 'due' | 'new' | 'ahead' | 'none'
+    counts: dict = field(default_factory=dict)
+
+
+def day_start(now: float, tz_offset_minutes: int = 0) -> float:
+    """Epoch of the owner's local midnight for ``now``.
+
+    ``tz_offset_minutes`` is minutes *east* of UTC (Moscow is +180). The browser's
+    ``Date.getTimezoneOffset()`` has the opposite sign; the client negates it.
+    """
+    shift = timedelta(minutes=tz_offset_minutes)
+    local = datetime.fromtimestamp(now, tz=timezone.utc) + shift
+    midnight = local.replace(hour=0, minute=0, second=0, microsecond=0)
+    return (midnight - shift).timestamp()
+
+
+def choose(
+    atoms: list[Atom],
+    schedules: dict[str, dict],
+    *,
+    now: float,
+    new_today: int,
+    new_limit: int,
+    last_passage: str | None = None,
+    exclude: set[str] | frozenset[str] = frozenset(),
+    topic_position: dict[str, float] | None = None,
+    started_topics: set[str] | None = None,
+    blocked_topics: set[str] | None = None,
+    learn_ahead_seconds: float = 0.0,
+) -> Choice:
+    """The pure decision. Everything it needs is passed in, so it is tested directly.
+
+    ``schedules`` is ``{card_id: {"due": epoch, ...}}`` for cards with FSRS state; an
+    atom missing from it has never been graded, i.e. is new.
+    """
+    topic_position = topic_position or {}
+    started_topics = started_topics or set()
+    blocked_topics = blocked_topics or set()
+
+    due, new, upcoming = [], [], []
+    for atom in atoms:
+        schedule = schedules.get(atom.id)
+        if schedule is None:
+            new.append(atom)
+        elif schedule["due"] <= now:
+            due.append(atom)
+        else:
+            upcoming.append(atom)
+    due.sort(key=lambda a: schedules[a.id]["due"])
+    upcoming.sort(key=lambda a: schedules[a.id]["due"])
+
+    new_left = max(0, new_limit - new_today)
+    counts = {
+        "due": len(due),
+        "new_available": len(new),
+        "new_today": new_today,
+        "new_limit": new_limit,
+        "new_left": new_left,
+        "next_due_at": schedules[upcoming[0].id]["due"] if upcoming else None,
+    }
+
+    if due:
+        return Choice(_spread(due, last_passage, exclude), "due", counts)
+
+    if new and new_left > 0:
+        # A prerequisite blocks only while something else is available: a cycle of
+        # prerequisites, or a scope that cut the prerequisite away, must not stall study.
+        open_new = [a for a in new if a.topic_id not in blocked_topics] or new
+        open_new.sort(key=lambda a: (
+            0 if a.topic_id in started_topics else 1,
+            topic_position.get(a.topic_id or "", 0.0),
+            a.topic_id or "",
+            a.passage_position,
+            a.position,
+            a.created_at,
+        ))
+        return Choice(_spread(open_new, last_passage, exclude), "new", counts)
+
+    if upcoming and learn_ahead_seconds > 0:
+        soon = [a for a in upcoming if schedules[a.id]["due"] <= now + learn_ahead_seconds]
+        if soon:
+            return Choice(_spread(soon, last_passage, exclude), "ahead", counts)
+
+    return Choice(None, "none", counts)
+
+
+def _spread(queue: list[Atom], last_passage: str | None, exclude) -> Atom:
+    """The first card that is neither on screen nor a sibling of the one just graded.
+
+    Falls back rather than refusing: when every candidate is a sibling, a sibling in a
+    row is better than an empty session.
+    """
+    for atom in queue:
+        if atom.id in exclude:
+            continue
+        if last_passage is not None and atom.passage_id == last_passage:
+            continue
+        return atom
+    for atom in queue:
+        if atom.id not in exclude:
+            return atom
+    return queue[0]
+
+
+class StudyPlanner:
+    """Loads what :func:`choose` needs from the database, for one owner."""
+
+    def __init__(self, engine, store, settings) -> None:
+        self.engine = engine
+        self.store = store
+        self.settings = settings
+
+    def atoms(self, user_id: str, *, now: float) -> list[Atom]:
+        """Live, unlocked atomic cards with their passage — the whole pool."""
+        with Session(self.engine) as session:
+            rows = session.exec(
+                select(Card.id, Card.topic_id, Fact.passage_id, Passage.position,
+                       Card.position, Card.created_at)
+                .select_from(Card)
+                .outerjoin(Fact, Fact.id == Card.fact_id)
+                .outerjoin(Passage, Passage.id == Fact.passage_id)
+                .where(
+                    Card.user_id == user_id,
+                    Card.kind == "atomic",
+                    Card.archived == False,  # noqa: E712 - SQL, not Python
+                    or_(Card.unlocked_at.is_(None), Card.unlocked_at <= now),
+                )
+            ).all()
+        return [Atom(id=r[0], topic_id=r[1], passage_id=r[2],
+                     passage_position=float(r[3] or 0.0), position=float(r[4] or 0.0),
+                     created_at=float(r[5] or 0.0)) for r in rows]
+
+    def introduced_since(self, user_id: str, since: float, atom_ids: set[str]) -> int:
+        """Atoms whose very first grade is after ``since`` — today's new atoms."""
+        if not atom_ids:
+            return 0
+        with Session(self.engine) as session:
+            rows = session.exec(
+                select(Review.question_id)
+                .where(Review.user_id == user_id)
+                .group_by(Review.question_id)
+                .having(func.min(Review.reviewed_at) >= since)
+            ).all()
+        return sum(1 for card_id in rows if card_id in atom_ids)
+
+    def last_graded(self, user_id: str) -> str | None:
+        with Session(self.engine) as session:
+            return session.exec(
+                select(Review.question_id).where(Review.user_id == user_id)
+                .order_by(Review.reviewed_at.desc(), Review.id.desc()).limit(1)
+            ).first()
+
+    def topic_positions(self, user_id: str) -> dict[str, float]:
+        with Session(self.engine) as session:
+            rows = session.exec(
+                select(Topic.id, Topic.position).where(Topic.user_id == user_id)
+            ).all()
+        return {topic_id: float(position or 0.0) for topic_id, position in rows}
+
+    def prerequisites(self, user_id: str) -> list[tuple[str, str]]:
+        """``(needs, needed)`` pairs — see Р32 for the direction."""
+        with Session(self.engine) as session:
+            rows = session.exec(
+                select(TopicEdge.from_topic_id, TopicEdge.to_topic_id).where(
+                    TopicEdge.user_id == user_id, TopicEdge.kind == "prerequisite")
+            ).all()
+        return [(a, b) for a, b in rows]
+
+    def next(self, user_id: str, *, scope: set[str] | None = None,
+             exclude: set[str] | frozenset[str] = frozenset(),
+             tz_offset_minutes: int = 0, now: float | None = None) -> Choice:
+        """The next atom for this owner, optionally only from the topics in ``scope``."""
+        import time
+
+        now = time.time() if now is None else now
+        everything = self.atoms(user_id, now=now)
+        schedules = self.store.schedules(user_id)
+
+        started = {a.topic_id for a in everything if a.id in schedules and a.topic_id}
+        has_new = {a.topic_id for a in everything if a.id not in schedules and a.topic_id}
+        # Over the whole pool, not the scope: a prerequisite outside the scope still
+        # has to be learnt first. ``choose`` lifts the block if nothing else is left.
+        blocked = {needs for needs, needed in self.prerequisites(user_id)
+                   if needed in has_new and needs != needed}
+
+        pool = everything if scope is None else [a for a in everything
+                                                 if a.topic_id in scope]
+        last = self.last_graded(user_id)
+        last_passage = next((a.passage_id for a in everything if a.id == last), None)
+        new_today = self.introduced_since(
+            user_id, day_start(now, tz_offset_minutes), {a.id for a in everything})
+
+        return choose(
+            pool, schedules, now=now, new_today=new_today,
+            new_limit=self.settings.daily_new_atoms, last_passage=last_passage,
+            exclude=exclude, topic_position=self.topic_positions(user_id),
+            started_topics=started, blocked_topics=blocked,
+            learn_ahead_seconds=self.settings.learn_ahead_minutes * 60,
+        )

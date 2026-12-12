@@ -108,6 +108,15 @@ class HandoffProvider:
         return [path for path in self.asked
                 if not (self.answers_dir / f"{path.stem}.json").exists()]
 
+    def answered(self, stems: list[str]) -> bool:
+        """Has any of these requests (by file stem, ``role-id``) been answered?
+
+        The jobs worker parks a waiting run with the stems it asked and calls this on
+        every tick: the moment the driver writes one answer, the run goes back in the
+        queue and the next round of requests appears without anyone re-running it.
+        """
+        return any((self.answers_dir / f"{stem}.json").exists() for stem in stems)
+
     def pending(self) -> list[Path]:
         """Every request in the queue still waiting for an answer, oldest first.
 

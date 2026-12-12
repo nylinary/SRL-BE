@@ -43,13 +43,21 @@ see [authentication.md](authentication.md#registering-the-oauth-apps).
 | `LLM_MODEL_STRONG` · `_MEDIUM` · `_CHEAP` | — | Model per tier; required for `openai`, optional override for `anthropic`. |
 | `LLM_HANDOFF_DIR` | `var/llm` | Where `handoff` writes requests and reads answers. |
 | `EMBEDDINGS_PROVIDER` | `local` | `local` (sentence-transformers on CPU) or `hash` (tests). |
-| `EMBEDDINGS_MODEL` | `intfloat/multilingual-e5-small` | 384-dimensional; the dimension is part of the schema. |
+| `EMBEDDINGS_MODEL` | `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` | 384-dimensional; the dimension is part of the schema. |
+| `JOBS_WORKER` | `true` | Run the pipeline's jobs worker as a thread in the web process. Set `0` when it runs on its own (`python -m pipeline worker`). |
+| `JOB_POLL_SECONDS` | `2` | Idle sleep between looks at the queue. |
+| `JOB_STALE_SECONDS` | `900` | A run still `running` after this was orphaned by a crash and is claimed again. |
 
 See [ai.md](ai.md).
 
 ### FSRS (optional)
 `FSRS_RETENTION` (0.9) · `FSRS_MAX_INTERVAL` (36500) · `FSRS_ENABLE_FUZZ` (true) ·
 `FSRS_PARAMETERS` (blank = library defaults). See [spaced-repetition.md](spaced-repetition.md).
+
+### Study discipline (optional)
+`DAILY_NEW_ATOMS` (20; new atoms per local day, `0` = none) · `LEARN_AHEAD_MINUTES` (20; with
+nothing due, a card due this soon is shown early). See
+[spaced-repetition.md](spaced-repetition.md#atoms-which-card-comes-next).
 
 ### GitBook `/asset` (optional, legacy)
 `GITLAB_TOKEN`, `GITLAB_URL`, `GITLAB_PROJECT`, `GITLAB_REF`, `GITBOOK_FILE` — only needed

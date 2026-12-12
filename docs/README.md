@@ -29,6 +29,9 @@ schedule, review history, and trained FSRS weights.
 - **Auth:** OAuth2 (Google/GitHub/Yandex) or email+password → app-signed JWT (HS256),
   sent as `Authorization: Bearer` on every call.
 - **Isolation:** `user_id` on cards/progress/reviews/fsrs_params; all queries scoped.
+- **Rework (branch `rework`):** material → AI pipeline (background jobs worker) → topics,
+  facts and atomic cards; atoms are studied through `POST /api/study/next` with a daily
+  new-atom limit. See [api-reference.md](api-reference.md#knowledge--study-the-rework).
 - **Limits:** 1000 new cards / 24h / user. Admin-only endpoints gated by `ADMIN_EMAILS`.
 - **GitBook:** the public importer is gone; an **admin-only, add-only** re-import remains
   (`POST /api/admin/import-gitbook`) to restore missing questions, and `/asset` still serves

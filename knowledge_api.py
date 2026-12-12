@@ -1,0 +1,454 @@
+"""HTTP API of the rework: sources and pipeline runs, topics, atoms, the study picker.
+
+Stage 3 of ``docs/REWORK.md``; every endpoint is listed in ``docs/api-reference.md``.
+Kept out of ``main.py`` so the old card API and the new knowledge API can be read (and,
+at stage 8, retired) separately. :func:`build_router` takes the app's shared objects
+instead of importing ``main``, which would be circular.
+
+What the shapes follow (§ 6 of the journal), so a reader does not have to infer it:
+
+- a **source** is material; a **run** processes it in the background (the jobs worker)
+  and is polled, never awaited — a run on a real API takes minutes, on the handoff
+  provider it takes as long as the driver needs to answer;
+- a **topic** is what a person studies; its page shows its passages (the text), its
+  facts, and for each fact the atoms made from it — including facts with **no** live
+  atom, which is how a ``detail`` fact the pipeline chose not to card stops being
+  invisible (Р27), and how a checklist point without an atom is flagged (Р24);
+- an **atom** is graded with the ordinary ``POST /api/reviews`` (1–4, FSRS). What is
+  new here is only *which* atom comes next — ``POST /api/study/next``.
+"""
+
+from __future__ import annotations
+
+import re
+import time
+from datetime import datetime, timezone
+
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
+from sqlalchemy import func
+from sqlmodel import Session, select
+
+from auth.deps import get_current_user
+from content import doc_to_text, markdown_to_doc, render_doc
+from gitbook.knowledge import CardPoint, Fact, FactTopic, Passage, Topic
+from gitbook.knowledge_store import (
+    GraphRepository,
+    JobRepository,
+    PassageRepository,
+    SourceRepository,
+    TopicRepository,
+)
+from gitbook.models import Card, User
+from gitbook.study import StudyPlanner
+
+# A source is read whole by several steps (plan, split); past this it stops being "a
+# topic's material" and starts being a book, which the plan step was not designed for.
+MAX_SOURCE_CHARS = 200_000
+
+_LONE_P = re.compile(r"^<p>(.*)</p>$", re.DOTALL)
+
+
+class SourceIn(BaseModel):
+    title: str = ""
+    text: str
+
+
+class FromCardIn(BaseModel):
+    card_id: str
+
+
+class FromReadingIn(BaseModel):
+    item_id: str
+
+
+class NextIn(BaseModel):
+    topic_id: str | None = None          # study only this topic and its subtopics
+    exclude: list[str] = Field(default_factory=list)   # the card on screen
+    tz_offset_minutes: int = Field(0, ge=-14 * 60, le=14 * 60)  # minutes EAST of UTC
+
+
+def _inline(html: str) -> str:
+    match = _LONE_P.match(html.strip())
+    return match.group(1) if match else html
+
+
+def _has_answer(card: Card) -> bool:
+    return bool(doc_to_text(card.answer).strip())
+
+
+def build_router(*, settings, store, cards, reading) -> APIRouter:
+    engine = store.engine
+    sources = SourceRepository(engine)
+    topics = TopicRepository(engine)
+    passages = PassageRepository(engine)
+    graph = GraphRepository(engine)
+    jobs = JobRepository(engine)
+    planner = StudyPlanner(engine, store, settings)
+    router = APIRouter()
+
+    # ------------------------------------------------------------- serialisers
+
+    def run_out(job) -> dict:
+        payload = job.payload or {}
+        return {
+            "id": job.id,
+            "source_id": payload.get("source_id"),
+            "status": job.status,          # pending|running|waiting|done|failed
+            "passes": job.attempts,
+            "last_pass": payload.get("last_pass"),
+            "waiting_on": len(payload.get("waiting_on") or []),
+            "error": job.error,
+            "created_at": job.created_at,
+            "started_at": job.started_at or None,
+            "finished_at": job.finished_at or None,
+        }
+
+    def source_out(source, *, with_text: bool = False) -> dict:
+        latest = jobs.runs(source.user_id, source_id=source.id, limit=1)
+        out = {
+            "id": source.id,
+            "kind": source.kind,
+            "title": source.title,
+            "chars": len(source.text or ""),
+            "created_at": source.created_at,
+            "run": run_out(latest[0]) if latest else None,
+        }
+        if with_text:
+            out["text"] = source.text
+        return out
+
+    def atom_card(card: Card, user_id: str) -> dict:
+        snapshot = store.snapshot(user_id, card.id, datetime.now(timezone.utc))
+        return {
+            "id": card.id,
+            "kind": card.kind,
+            "topic_id": card.topic_id,
+            "fact_id": card.fact_id,
+            "question_html": _inline(render_doc(card.question)),
+            "question_text": doc_to_text(card.question),
+            "answer_html": render_doc(card.answer) if _has_answer(card) else "",
+            "progress": snapshot["progress"],
+            "preview": snapshot["preview"],
+        }
+
+    def passage_out(p: Passage) -> dict:
+        heading = (p.source_span or {}).get("heading", "")
+        return {"id": p.id, "position": p.position, "heading": heading,
+                "text": p.text, "html": render_doc(markdown_to_doc(p.text))}
+
+    def produced_by(user_id: str, source_id: str) -> dict:
+        """What a source has turned into so far — the run screen's numbers."""
+        with Session(engine) as session:
+            topic_ids = list(session.exec(select(Topic.id).where(
+                Topic.user_id == user_id, Topic.source_id == source_id)).all())
+            passage_ids = list(session.exec(select(Passage.id).where(
+                Passage.user_id == user_id, Passage.source_id == source_id)).all())
+            fact_ids = list(session.exec(select(Fact.id).where(
+                Fact.user_id == user_id, Fact.passage_id.in_(passage_ids))).all()) \
+                if passage_ids else []
+            atoms = session.exec(select(Card.archived, func.count()).where(
+                Card.user_id == user_id, Card.kind == "atomic",
+                Card.fact_id.in_(fact_ids)).group_by(Card.archived)).all() \
+                if fact_ids else []
+            synthesis = session.exec(select(func.count()).select_from(Card).where(
+                Card.user_id == user_id, Card.kind == "synthesis",
+                Card.topic_id.in_(topic_ids))).one() if topic_ids else 0
+        by_archived = {bool(a): int(n) for a, n in atoms}
+        return {"topics": len(topic_ids), "passages": len(passage_ids),
+                "facts": len(fact_ids), "atoms": by_archived.get(False, 0),
+                "atoms_archived": by_archived.get(True, 0),
+                "synthesis": int(synthesis)}
+
+    # ------------------------------------------------------- sources and runs
+
+    def ingest(user: User, *, kind: str, title: str, text: str, meta: dict | None = None):
+        if not text.strip():
+            raise HTTPException(status_code=400, detail="The material is empty.")
+        if len(text) > MAX_SOURCE_CHARS:
+            raise HTTPException(
+                status_code=413,
+                detail=f"Too long: at most {MAX_SOURCE_CHARS} characters per source.")
+        return sources.create(user.id, kind=kind, title=title.strip() or "Untitled",
+                              text=text, meta=meta or {})
+
+    @router.get("/api/sources")
+    def list_sources(user: User = Depends(get_current_user)):
+        return {"sources": [source_out(s) for s in sources.list(user.id)]}
+
+    @router.post("/api/sources", status_code=201)
+    def create_source(body: SourceIn, user: User = Depends(get_current_user)):
+        return source_out(ingest(user, kind="text", title=body.title, text=body.text))
+
+    @router.post("/api/sources/from-card", status_code=201)
+    def source_from_card(body: FromCardIn, user: User = Depends(get_current_user)):
+        """An existing card's answer becomes material (Р28: the card is material only)."""
+        from content import doc_to_markdown
+
+        card = cards.get(user.id, body.card_id)
+        if card is None:
+            raise HTTPException(status_code=404, detail="Card not found")
+        for existing in sources.list(user.id):
+            if (existing.meta or {}).get("card_id") == card.id:
+                return JSONResponse(status_code=200, content=source_out(existing))
+        return source_out(ingest(
+            user, kind="legacy_card", title=doc_to_text(card.question),
+            text=doc_to_markdown(card.answer),
+            meta={"card_id": card.id, "theme": card.theme, "subtheme": card.subtheme}))
+
+    @router.post("/api/sources/from-reading", status_code=201)
+    def source_from_reading(body: FromReadingIn, user: User = Depends(get_current_user)):
+        item = reading.get(user.id, body.item_id)
+        if item is None:
+            raise HTTPException(status_code=404, detail="Not found")
+        kind = "pdf" if item.source_kind == "pdf" else "upload"
+        return source_out(ingest(user, kind=kind, title=item.title, text=item.content,
+                                 meta={"reading_item_id": item.id}))
+
+    @router.get("/api/sources/{source_id}")
+    def get_source(source_id: str, user: User = Depends(get_current_user)):
+        source = sources.get(user.id, source_id)
+        if source is None:
+            raise HTTPException(status_code=404, detail="Not found")
+        plan = (source.meta or {}).get("plan")
+        return {
+            **source_out(source, with_text=True),
+            "plan": plan,
+            "produced": produced_by(user.id, source.id),
+            "runs": [run_out(j) for j in jobs.runs(user.id, source_id=source.id)],
+        }
+
+    @router.post("/api/sources/{source_id}/runs", status_code=202)
+    def start_run(source_id: str, user: User = Depends(get_current_user)):
+        """Queue the pipeline over this source. One active run per source.
+
+        Safe to call again at any time: every step resumes from its own output, so a
+        second run over a processed source does nothing and costs nothing.
+        """
+        if sources.get(user.id, source_id) is None:
+            raise HTTPException(status_code=404, detail="Not found")
+        if not settings.ai_configured:
+            raise HTTPException(status_code=503,
+                                detail="The AI pipeline is not configured on this server.")
+        job, created = jobs.enqueue_run(user.id, source_id)
+        body = {**run_out(job), "created": created}
+        return body if created else JSONResponse(status_code=200, content=body)
+
+    @router.get("/api/runs/{run_id}")
+    def get_run(run_id: str, user: User = Depends(get_current_user)):
+        job = jobs.get(user.id, run_id)
+        if job is None or job.kind != JobRepository.RUN:
+            raise HTTPException(status_code=404, detail="Not found")
+        out = run_out(job)
+        source_id = out["source_id"]
+        out["produced"] = produced_by(user.id, source_id) if source_id else None
+        return out
+
+    @router.post("/api/runs/{run_id}/retry")
+    def retry_run(run_id: str, user: User = Depends(get_current_user)):
+        job = jobs.requeue(run_id, from_statuses=("failed", "waiting", "done"),
+                           user_id=user.id)
+        if job is None:
+            existing = jobs.get(user.id, run_id)
+            if existing is None or existing.kind != JobRepository.RUN:
+                raise HTTPException(status_code=404, detail="Not found")
+            raise HTTPException(status_code=409,
+                                detail=f"The run is {existing.status}, not finished.")
+        return run_out(job)
+
+    # ------------------------------------------------------------------ topics
+
+    @router.get("/api/topics")
+    def list_topics(user: User = Depends(get_current_user)):
+        now = time.time()
+        rows = topics.list(user.id)
+        parents: dict[str, list[str]] = {}
+        for edge in graph.all_edges(user.id, kind="part_of"):
+            parents.setdefault(edge.from_topic_id, []).append(edge.to_topic_id)
+        with Session(engine) as session:
+            fact_counts = session.exec(
+                select(FactTopic.topic_id, Fact.importance, func.count())
+                .join(Fact, Fact.id == FactTopic.fact_id)
+                .where(Fact.user_id == user.id)
+                .group_by(FactTopic.topic_id, Fact.importance)).all()
+            live = session.exec(
+                select(Card.id, Card.topic_id, Card.kind).where(
+                    Card.user_id == user.id, Card.archived == False,  # noqa: E712
+                    Card.kind.in_(("atomic", "synthesis")))).all()
+        schedules = store.schedules(user.id)
+
+        facts_by: dict[str, dict[str, int]] = {}
+        for topic_id, importance, n in fact_counts:
+            facts_by.setdefault(topic_id, {})[importance] = int(n)
+        stats: dict[str, dict[str, int]] = {}
+        synthesis: dict[str, str] = {}
+        for card_id, topic_id, kind in live:
+            if kind == "synthesis":
+                synthesis[topic_id] = card_id
+                continue
+            s = stats.setdefault(topic_id, {"atoms": 0, "new": 0, "due": 0, "learned": 0})
+            s["atoms"] += 1
+            schedule = schedules.get(card_id)
+            if schedule is None:
+                s["new"] += 1
+                continue
+            if schedule["due"] <= now:
+                s["due"] += 1
+            if schedule["state"] == 2:   # fsrs.State.Review: out of the learning steps
+                s["learned"] += 1
+
+        return {"topics": [{
+            "id": t.id,
+            "title": t.title,
+            "scope": t.scope,
+            "parents": parents.get(t.id, []),
+            "source_id": t.source_id,
+            "position": t.position,
+            "facts": sum(facts_by.get(t.id, {}).values()),
+            "core_facts": facts_by.get(t.id, {}).get("core", 0),
+            **stats.get(t.id, {"atoms": 0, "new": 0, "due": 0, "learned": 0}),
+            "synthesis_card_id": synthesis.get(t.id),
+        } for t in rows]}
+
+    @router.get("/api/topics/{topic_id}")
+    def get_topic(topic_id: str, user: User = Depends(get_current_user)):
+        topic = topics.get(user.id, topic_id)
+        if topic is None:
+            raise HTTPException(status_code=404, detail="Not found")
+        titles = {t.id: t.title for t in topics.list(user.id)}
+        schedules = store.schedules(user.id)
+
+        with Session(engine) as session:
+            facts = list(session.exec(
+                select(Fact).join(FactTopic, FactTopic.fact_id == Fact.id)
+                .where(Fact.user_id == user.id, FactTopic.topic_id == topic.id)
+                .order_by(Fact.created_at)).all())
+            fact_ids = [f.id for f in facts]
+            shared = dict(session.exec(
+                select(FactTopic.fact_id, func.count()).where(
+                    FactTopic.fact_id.in_(fact_ids)).group_by(FactTopic.fact_id)
+            ).all()) if fact_ids else {}
+            atoms = list(session.exec(select(Card).where(
+                Card.user_id == user.id, Card.kind == "atomic",
+                Card.fact_id.in_(fact_ids)).order_by(Card.position, Card.created_at)
+            ).all()) if fact_ids else []
+            synth = session.exec(select(Card).where(
+                Card.user_id == user.id, Card.kind == "synthesis",
+                Card.topic_id == topic.id, Card.archived == False)).first()  # noqa: E712
+            points = list(session.exec(select(CardPoint).where(
+                CardPoint.card_id == synth.id).order_by(CardPoint.position)).all()) \
+                if synth else []
+
+        atoms_by: dict[str, list[dict]] = {}
+        for card in atoms:
+            schedule = schedules.get(card.id)
+            atoms_by.setdefault(card.fact_id, []).append({
+                "id": card.id,
+                "question_text": doc_to_text(card.question),
+                "archived": card.archived,
+                "state": None if schedule is None else schedule["state"],
+                "due": None if schedule is None else schedule["due"],
+            })
+        live_atom = {fid for fid, rows in atoms_by.items()
+                     if any(not r["archived"] for r in rows)}
+
+        return {
+            "id": topic.id,
+            "title": topic.title,
+            "scope": topic.scope,
+            "source_id": topic.source_id,
+            "parents": [{"id": i, "title": titles.get(i, "")}
+                        for i in graph.parents(user.id, topic.id)],
+            "children": [{"id": i, "title": titles.get(i, "")}
+                         for i in graph.children(user.id, topic.id)],
+            "passages": [passage_out(p) for p in passages.list_for_topic(user.id, topic.id)],
+            "facts": [{
+                "id": f.id,
+                "statement": f.statement,
+                "importance": f.importance,
+                "passage_id": f.passage_id,
+                "topics": int(shared.get(f.id, 1)),
+                "atoms": atoms_by.get(f.id, []),
+                "has_live_atom": f.id in live_atom,
+            } for f in facts],
+            "synthesis": None if synth is None else {
+                "card_id": synth.id,
+                "question_text": doc_to_text(synth.question),
+                "unlocked": synth.unlocked_at is None or synth.unlocked_at <= time.time(),
+                "points": [{
+                    "id": p.id, "label": p.label, "fact_id": p.fact_id,
+                    "has_live_atom": p.fact_id in live_atom,   # Р24
+                    "miss_streak": p.miss_streak, "last_outcome": p.last_outcome,
+                } for p in points],
+            },
+        }
+
+    # ------------------------------------------------------------------- atoms
+
+    @router.get("/api/atoms/{card_id}")
+    def get_atom(card_id: str, user: User = Depends(get_current_user)):
+        """One atom as the study screen shows it, plus where it came from."""
+        card = cards.get(user.id, card_id)
+        if card is None or card.kind != "atomic":
+            raise HTTPException(status_code=404, detail="Not found")
+        return {**atom_card(card, user.id), **origin(user.id, card)}
+
+    def origin(user_id: str, card: Card) -> dict:
+        """The fact an atom tests and the passage it was cut from — shown after
+        answering, so a wrong answer is corrected against the text, not the card."""
+        with Session(engine) as session:
+            fact = session.get(Fact, card.fact_id) if card.fact_id else None
+            passage = session.get(Passage, fact.passage_id) \
+                if fact is not None and fact.passage_id else None
+            topic = session.get(Topic, card.topic_id) if card.topic_id else None
+        return {
+            "archived": card.archived,
+            "fact": None if fact is None or fact.user_id != user_id else {
+                "id": fact.id, "statement": fact.statement, "importance": fact.importance},
+            "passage": None if passage is None or passage.user_id != user_id
+            else passage_out(passage),
+            "topic": None if topic is None or topic.user_id != user_id else {
+                "id": topic.id, "title": topic.title},
+        }
+
+    # ------------------------------------------------------------------- study
+
+    @router.post("/api/study/next")
+    def study_next(body: NextIn, user: User = Depends(get_current_user)):
+        """The next atom: due first, then new ones within the daily limit (§ 6.4).
+
+        ``card`` is ``null`` when the session is over for now — nothing due and no new
+        atom left today; ``counts.next_due_at`` says when to come back.
+        """
+        scope = None
+        if body.topic_id:
+            if topics.get(user.id, body.topic_id) is None:
+                raise HTTPException(status_code=404, detail="Topic not found")
+            scope = {body.topic_id, *graph.descendants(user.id, body.topic_id)}
+
+        choice = planner.next(user.id, scope=scope, exclude=set(body.exclude),
+                              tz_offset_minutes=body.tz_offset_minutes)
+        out = {"reason": choice.reason, "counts": choice.counts,
+               "card": None, "intro": None}
+        if choice.atom is None:
+            return out
+        card = cards.get(user.id, choice.atom.id)
+        out["card"] = {**atom_card(card, user.id), **origin(user.id, card)}
+        if choice.reason == "new" and card.topic_id and not topic_started(user.id, card):
+            topic = topics.get(user.id, card.topic_id)
+            if topic is not None:
+                out["intro"] = {
+                    "topic_id": topic.id, "title": topic.title, "scope": topic.scope,
+                    "passages": [passage_out(p)
+                                 for p in passages.list_for_topic(user.id, topic.id)],
+                }
+        return out
+
+    def topic_started(user_id: str, card: Card) -> bool:
+        """Has any atom of this card's topic been graded? Until then, show the text."""
+        schedules = store.schedules(user_id)
+        return any(c.id in schedules for c in cards.for_topic(user_id, card.topic_id,
+                                                              kind="atomic"))
+
+    return router

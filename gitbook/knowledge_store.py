@@ -20,7 +20,7 @@ from __future__ import annotations
 import time
 import uuid
 
-from sqlalchemy import func
+from sqlalchemy import func, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlmodel import Session, select
 
@@ -601,6 +601,138 @@ class JobRepository:
                 )
             ).all()
         return any((payload or {}).get(key) == value for payload in rows)
+
+    # ------------------------------------------------------------ the run queue
+    #
+    # A *run* is one row of kind ``run``: "process this source until nothing is left".
+    # It shares the table with the step log above but never its kind, so the two cannot
+    # be confused — ``has_done`` looks up step kinds, the worker claims only ``run``.
+    # Its life:
+    #
+    #   pending ─claim─▶ running ─pass─▶ done | waiting | failed
+    #      ▲                                    │
+    #      └──────── answers arrived / retry ───┘
+    #
+    # ``attempts`` counts passes. ``payload`` carries ``source_id`` plus what the last
+    # pass reported (``last_pass``) and, while waiting, which handoff requests it waits
+    # on (``waiting_on``) — so the worker requeues it the moment one is answered instead
+    # of re-running the whole pass on a timer.
+
+    RUN = "run"
+    PENDING = "pending"
+    ACTIVE = ("pending", "running", "waiting")
+
+    def enqueue_run(self, user_id: str, source_id: str) -> tuple[Job, bool]:
+        """Queue a run of the pipeline over a source. Returns ``(run, created)``.
+
+        At most one active run per source: two passes over the same source at once
+        would race each other's "does my output exist yet?" guards and write twice. The
+        advisory lock makes the check-then-insert atomic across web workers.
+        """
+        with Session(self.engine) as session:
+            session.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
+                            {"k": f"run:{source_id}"})
+            active = session.exec(
+                select(Job).where(
+                    Job.user_id == user_id, Job.kind == self.RUN,
+                    Job.status.in_(self.ACTIVE),
+                    Job.payload["source_id"].astext == source_id,
+                )
+            ).first()
+            if active is not None:
+                return active, False
+            now = time.time()
+            row = Job(id=_new_id(), user_id=user_id, kind=self.RUN, status=self.PENDING,
+                      payload={"source_id": source_id}, attempts=0, created_at=now)
+            session.add(row)
+            session.commit()
+            session.refresh(row)
+            return row, True
+
+    def get(self, user_id: str, job_id: str) -> Job | None:
+        with Session(self.engine) as session:
+            row = session.get(Job, job_id)
+        return row if row is not None and row.user_id == user_id else None
+
+    def runs(self, user_id: str, *, source_id: str | None = None,
+             limit: int = 50) -> list[Job]:
+        """Runs, newest first."""
+        with Session(self.engine) as session:
+            statement = select(Job).where(Job.user_id == user_id, Job.kind == self.RUN)
+            if source_id:
+                statement = statement.where(Job.payload["source_id"].astext == source_id)
+            return list(session.exec(
+                statement.order_by(Job.created_at.desc()).limit(limit)).all())
+
+    def claim_run(self, *, stale_seconds: float, now: float | None = None) -> Job | None:
+        """Take the oldest runnable run, or ``None``. Safe with several workers.
+
+        Runnable means ``pending``, or ``running`` for longer than ``stale_seconds`` —
+        a process that died mid-pass leaves its row ``running`` forever otherwise, and
+        since every step resumes from its own output, picking the run up again is safe.
+        ``FOR UPDATE SKIP LOCKED`` lets two workers poll without taking the same row.
+        """
+        now = time.time() if now is None else now
+        with Session(self.engine) as session:
+            claimed = session.execute(text("""
+                UPDATE jobs SET status = 'running', started_at = :now,
+                                attempts = attempts + 1, error = ''
+                WHERE id = (
+                    SELECT id FROM jobs
+                    WHERE kind = 'run' AND (
+                        status = 'pending'
+                        OR (status = 'running' AND started_at < :stale))
+                    ORDER BY created_at
+                    LIMIT 1
+                    FOR UPDATE SKIP LOCKED)
+                RETURNING id
+            """), {"now": now, "stale": now - stale_seconds}).first()
+            session.commit()
+            if claimed is None:
+                return None
+            return session.get(Job, claimed[0])
+
+    def finish_run(self, job_id: str, *, status: str, last_pass: dict | None = None,
+                   waiting_on: list[str] | None = None, error: str = "") -> Job | None:
+        """Close a pass: its outcome, what it reported, what it waits on."""
+        with Session(self.engine) as session:
+            row = session.get(Job, job_id)
+            if row is None:
+                return None
+            payload = dict(row.payload or {})
+            if last_pass is not None:
+                payload["last_pass"] = last_pass
+            payload["waiting_on"] = list(waiting_on or [])
+            row.payload = payload
+            row.status = status
+            row.error = error[:4000]
+            row.finished_at = time.time()
+            session.add(row)
+            session.commit()
+            session.refresh(row)
+            return row
+
+    def waiting_runs(self) -> list[Job]:
+        """Every run waiting for an answer, across owners — the worker's to recheck."""
+        with Session(self.engine) as session:
+            return list(session.exec(
+                select(Job).where(Job.kind == self.RUN, Job.status == self.WAITING)
+            ).all())
+
+    def requeue(self, job_id: str, *, from_statuses: tuple[str, ...] = ("waiting",),
+                user_id: str | None = None) -> Job | None:
+        """Put a run back in the queue if it is in one of ``from_statuses``."""
+        with Session(self.engine) as session:
+            row = session.get(Job, job_id)
+            if row is None or row.kind != self.RUN or row.status not in from_statuses:
+                return None
+            if user_id is not None and row.user_id != user_id:
+                return None
+            row.status = self.PENDING
+            session.add(row)
+            session.commit()
+            session.refresh(row)
+            return row
 
     def summary(self, user_id: str) -> dict[str, dict[str, int]]:
         """``{kind: {status: count}}`` — the shape a run report prints."""

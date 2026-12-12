@@ -12,6 +12,7 @@ import random
 import re
 import secrets
 import time
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from urllib.parse import urlparse
 
@@ -31,6 +32,7 @@ from gitbook.models import Card, ReadingItem, User
 from gitbook.optimizer import NotEnoughReviews, OptimizerService, OptimizerUnavailable
 from gitbook.render import render_answer, render_inline
 from gitbook.store import open_store
+from knowledge_api import build_router
 from reading import ReadingError, ReadingRepository
 
 settings = get_settings()
@@ -45,13 +47,37 @@ bind_users(users)
 # same mailbox — e.g. Gmail dot/alias variants registered before canonicalization existed.
 users.dedupe_by_email()
 
-app = FastAPI(title="SRL API")
+
+
+@asynccontextmanager
+async def lifespan(_app):
+    """Run the pipeline's jobs worker beside the API (Р7), unless ``JOBS_WORKER=0``.
+
+    Turned off when the worker runs as its own process (``python -m pipeline worker``);
+    several workers are safe either way — runs are claimed with ``SKIP LOCKED``.
+    """
+    worker = None
+    if settings.jobs_worker:
+        from pipeline.worker import Worker
+
+        worker = Worker(settings, store.engine)
+        worker.start()
+    try:
+        yield
+    finally:
+        if worker is not None:
+            worker.stop()
+
+
+app = FastAPI(title="SRL API", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+# The rework's API: sources and runs, topics, atoms, the study picker (knowledge_api.py).
+app.include_router(build_router(settings=settings, store=store, cards=cards, reading=reading))
 
 UNCATEGORISED = "Без раздела"
 RATINGS = [
@@ -139,6 +165,11 @@ def _has_answer(card: Card) -> bool:
 
 
 def _matches(card: Card, req: RandomRequest) -> bool:
+    # The old screen studies the old cards only. Atoms have their own picker with a daily
+    # limit and sibling rules (POST /api/study/next); mixing them in here would bypass
+    # both, and an archived card is by definition no longer scheduled.
+    if card.kind != "legacy" or card.archived:
+        return False
     if req.answered_only and not _has_answer(card):
         return False
     if req.theme and _label(card.theme) != req.theme:

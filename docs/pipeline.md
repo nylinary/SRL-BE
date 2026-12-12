@@ -14,6 +14,7 @@ uv run python -m pipeline show <source-id> [-v]   # what the run produced
 uv run python -m pipeline cost                    # steps, tokens, projected money
 uv run python -m pipeline reembed                 # recompute vectors after a model change
 uv run python -m pipeline neighbours [--min 0.7]  # closest fact pairs and their band
+uv run python -m pipeline worker [--once]         # process runs queued through the API
 ```
 
 The owner comes from `--user` or `PIPELINE_USER_ID`; the pipeline writes per-user rows and
@@ -34,6 +35,41 @@ refuses to guess whose they are.
 
 Step 9 (`link`: the topic graph's `related` edges and bridge cards) is stage 4 and not
 here yet. Nesting from step 3 is already written as `part_of` edges.
+
+## Running it from the API
+
+The CLI is for judging output; the app runs the same `run_source` in the background.
+`POST /api/sources/{id}/runs` only **queues** a run — a `jobs` row of kind `run` — and the
+**jobs worker** (`pipeline/worker.py`) takes it from there. The worker is a daemon thread
+in the web process (Р7; `JOBS_WORKER=0` turns it off) or its own process
+(`python -m pipeline worker`); runs are claimed with `FOR UPDATE SKIP LOCKED`, so any
+number of workers can poll one table. The client polls `GET /api/runs/{id}`.
+
+```
+pending ─claim─▶ running ─one pass─▶ done      nothing waits, nothing failed
+   ▲                              ├─▶ waiting   handoff requests unanswered
+   │                              └─▶ failed    a step's LlmError, or a crash
+   └──── an awaited answer appears / POST /api/runs/{id}/retry ────┘
+```
+
+- **One active run per source.** Two passes at once would race each other's "does my
+  output exist yet?" guards; queuing again returns the active run instead.
+- **A waiting run advances by itself.** It stores the request stems it waits on
+  (`payload.waiting_on`); on every tick the worker asks the handoff provider whether any
+  of them has an answer, and if so puts the run back in the queue. Answering files is the
+  whole of the driver's job — nobody re-runs anything — and an abandoned run costs no
+  passes, unlike re-running on a timer.
+- **A crash is not lost.** A run left `running` longer than `JOB_STALE_SECONDS` is
+  claimed again; every step resumes from its own output, so a second pass redoes nothing.
+  `attempts` counts passes.
+- **What a pass did** is in `payload.last_pass`: steps run and skipped, errors, how many
+  answers it waits on, calls and (projected) money.
+
+The step rows and the run rows share `jobs` but never a `kind`, so the steps' resume
+checks (`JobRepository.has_done`) cannot mistake one for the other.
+
+> The CLI `run` does not go through the queue. Running it on a source the worker is
+> processing at the same moment is the race the one-run rule prevents — don't.
 
 ## Two properties worth knowing
 

@@ -134,6 +134,13 @@ class Settings:
     llm_handoff_dir: str           # where 'handoff' writes requests and reads answers
     embeddings_provider: str       # 'local' (sentence-transformers on CPU) | 'hash' (tests)
     embeddings_model: str
+    # --- the jobs worker (stage 3): runs the pipeline in the background ---
+    jobs_worker: bool              # start the worker thread inside the web process
+    job_poll_seconds: float        # idle sleep between looks at the queue
+    job_stale_seconds: int         # a 'running' run older than this was orphaned by a crash
+    # --- study discipline (docs/REWORK.md § 6.4, docs/spaced-repetition.md) ---
+    daily_new_atoms: int           # new atoms introduced per local day; 0 = none
+    learn_ahead_minutes: int       # with nothing due, a card due this soon is shown early
 
     @property
     def has_token(self) -> bool:
@@ -206,6 +213,11 @@ class Settings:
             embeddings_provider=os.environ.get("EMBEDDINGS_PROVIDER", "local").strip(),
             embeddings_model=os.environ.get(
                 "EMBEDDINGS_MODEL", LOCAL_EMBEDDING_MODEL).strip(),
+            jobs_worker=_env_bool("JOBS_WORKER", True),
+            job_poll_seconds=float(os.environ.get("JOB_POLL_SECONDS", "2")),
+            job_stale_seconds=int(os.environ.get("JOB_STALE_SECONDS", "900")),
+            daily_new_atoms=int(os.environ.get("DAILY_NEW_ATOMS", "20")),
+            learn_ahead_minutes=int(os.environ.get("LEARN_AHEAD_MINUTES", "20")),
         )
 
 

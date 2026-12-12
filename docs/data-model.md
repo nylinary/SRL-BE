@@ -103,7 +103,7 @@ which is how overlap between topics is recorded rather than guessed.
 | `fact_topics` | `fact_id`, `topic_id` (composite PK) | a fact's membership in a topic; the same fact in two topics *is* the overlap |
 | `card_points` | `id` (PK), `card_id`, `fact_id`, `label` (`TEXT`), `position`, `miss_streak`, `last_outcome` | one line of a synthesis card's checklist, bound to the fact it stands for |
 | `point_events` | `id` (PK), **`user_id`**, `card_id`, `point_id`, `outcome` (`good`/`weak`/`no_answer`/`no_structure`), `probe_passed`, `created_at` | append-only log of checklist grades — the evidence behind every derived card |
-| `jobs` | `id` (PK), **`user_id`**, `kind`, `payload` (JSONB), `status`, `attempts`, `error`, `created_at`, `started_at`, `finished_at` | one step of the AI pipeline, so a run survives a restart and can be costed |
+| `jobs` | `id` (PK), **`user_id`**, `kind`, `payload` (JSONB), `status`, `attempts`, `error`, `created_at`, `started_at`, `finished_at` | two kinds of row: a **step** of the pipeline (`plan`, `split`, `facts` …) — the run log the steps consult to resume — and a **run** (`kind='run'`, `payload.source_id`): the queue the jobs worker claims. See [pipeline.md](pipeline.md#running-it-from-the-api) |
 
 **`scope`** (1–2 sentences: what belongs to the topic and what does not) is what keeps the
 AI's later splits from drifting. **`importance`** separates what must be known (`core`)

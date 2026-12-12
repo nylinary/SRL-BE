@@ -18,6 +18,7 @@
 ```
 backend/
 ├── main.py                # FastAPI app: routes, request/response shaping, wiring
+├── knowledge_api.py       # the rework's routes: sources & runs, topics, atoms, study
 ├── content.py             # ProseMirror render + CardRepository (per-user CRUD)
 ├── ai/
 │   ├── llm.py             # the contract: role→tier, the provider protocol, the factory
@@ -29,6 +30,7 @@ backend/
 │   ├── schemas.py         # what each step may answer — the real specification
 │   ├── prompts.py         # the instructions; this is where quality lives
 │   ├── steps.py           # the steps and the resumable run
+│   ├── worker.py          # the jobs worker: claims queued runs, one pass each
 │   └── cli.py             # python -m pipeline …
 ├── migrations/            # Alembic: env.py + versions/ (the schema's history)
 ├── auth/
@@ -44,11 +46,13 @@ backend/
 │   ├── knowledge_store.py # repositories over them: reuse by similarity, graph walks
 │   ├── migrate.py         # running Alembic in-process (tests, scripts)
 │   ├── store.py           # ReviewStore: per-user FSRS state + scheduler cache
+│   ├── study.py           # the atom picker: due, daily new limit, siblings, order
 │   ├── optimizer.py       # OptimizerService: per-user weight training
 │   ├── render.py          # GitBook markdown → HTML (used only by /asset-era content)
 │   └── source.py          # GitLab asset proxy (backs /asset)
 └── tests/                 # test_ai, test_auth, test_content, test_knowledge,
-                        # test_parser, test_pipeline, test_reading, test_store
+                        # test_parser, test_pipeline, test_reading, test_store,
+                        # test_study
 ```
 
 > The `gitbook/` package keeps its name for git history; it is the application core, not
@@ -63,6 +67,8 @@ cards    = CardRepository(store.engine)
 optimizer= OptimizerService(store, settings)
 users    = UserRepository(store.engine)
 bind_users(users)                         # makes deps.get_current_user work
+app.include_router(build_router(...))     # knowledge_api.py: the rework's endpoints
+lifespan: Worker(settings, engine).start()  # the jobs worker, unless JOBS_WORKER=0
 ```
 
 `open_store` only builds the engine. The schema belongs to Alembic and is applied before

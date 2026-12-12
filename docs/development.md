@@ -60,16 +60,18 @@ TEST_DATABASE_URL=postgresql://postgres@localhost:5432/qt_test \
   uv run python tests/test_knowledge.py    # topics, facts, graph walks, cascades
 TEST_DATABASE_URL=postgresql://postgres@localhost:5432/qt_test \
   uv run python tests/test_pipeline.py     # the pipeline against a stub provider
+TEST_DATABASE_URL=postgresql://postgres@localhost:5432/qt_test \
+  uv run python tests/test_study.py        # picker, run queue, worker on handoff, API
 ```
 
-The four Postgres suites drop and rebuild the whole `public` schema **from the
+The five Postgres suites drop and rebuild the whole `public` schema **from the
 migrations** (so the suites exercise the migration path), and refuse to run against a
 database whose name doesn't contain `test`. Run them one at a time: each resets the
 schema on import.
 
 ## Common tasks
 
-- **Add an endpoint** → `main.py`; add a Bearer dep (`get_current_user`) unless it's truly
+- **Add an endpoint** → `main.py` (the rework's: `knowledge_api.py`); add a Bearer dep (`get_current_user`) unless it's truly
   public; update [api-reference.md](api-reference.md).
 - **Add a table column** → the model in `gitbook/models.py` (or `gitbook/knowledge.py`
   for the knowledge layer), then `uv run alembic revision --autogenerate -m "…"` and read
