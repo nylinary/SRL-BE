@@ -41,7 +41,7 @@ Rework columns, all indexed:
 
 | Column | Notes |
 |--------|-------|
-| `kind` | `atomic` \| `synthesis` \| `bridge` \| `toc` \| `legacy`. Default **`legacy`**: every card written before the rework is legacy until the pipeline rebuilds it |
+| `kind` | `atomic` \| `synthesis` \| `bridge` \| `toc` \| `legacy`. Default **`legacy`**: every card written before the rework is legacy. A legacy card is *material*, not a card to study — the pipeline reads its text into `sources` and the card is archived, keeping nothing of its review history (REWORK.md Р28). A synthesis card belongs to a **topic**, never to the legacy card the topic came from: one legacy card commonly becomes several topics |
 | `topic_id` | set on `synthesis`/`toc` cards — the topic the card covers |
 | `fact_id` | set on `atomic` cards — the single fact the card asks about |
 | `edge_id` | set on `bridge` cards — the `topic_edges` link the card was built from |
