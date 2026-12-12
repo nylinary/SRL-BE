@@ -14,7 +14,8 @@ What is actually being proved here, beyond CRUD:
 - **cycle safety** — ``part_of`` is author-supplied, so the walk is fed an actual
   cycle and must still terminate;
 - **cascades** — deleting a topic or a card must take the rows that only make sense
-  with it, since those are real foreign keys now;
+  with it, since those are real foreign keys now — the checklist and its grade log
+  included (Р30), because neither can be rendered without the card;
 - **the new columns on the old tables** default the way the migration promised.
 """
 
@@ -255,7 +256,7 @@ check("deleting a card takes its checklist with it",
       Session(engine).get(CardPoint, point_id) is None)
 with Session(engine) as session:
     kept = session.exec(select(PointEvent).where(PointEvent.card_id == card_id)).all()
-check("but the point log survives — it is the evidence, not the card", len(kept) == 1)
+check("and its grade log, which cannot be read without it (Р30)", kept == [])
 
 print("cascades inside the knowledge layer")
 check("the topic has passages and facts before deletion",

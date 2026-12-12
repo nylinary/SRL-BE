@@ -118,14 +118,23 @@ is a deliberate choice:
 
 - **`ON DELETE CASCADE`** where a row is meaningless without its parent: `passages.topic_id`,
   both columns of `fact_topics`, both endpoints of `topic_edges`, `card_points.card_id`,
-  `card_points.fact_id`.
+  `card_points.fact_id`, both columns of `point_events`, and the three columns the rework
+  added to `cards` — `topic_id`, `fact_id`, `edge_id`.
 - **`ON DELETE SET NULL`** where the reference only records *where something came from*:
   `facts.passage_id`, `topics.source_id`, `passages.source_id`. Deleting an upload, or
   re-chunking a topic into new passages, must not delete the knowledge extracted from it —
   a fact already shared with another topic would vanish with it.
 
-`point_events` deliberately has **no** foreign key to the card: the log is the evidence,
-and it outlives the card it was gathered on.
+Two tables are deliberately left out of this (Р31 in `docs/REWORK.md`):
+`progress.question_id` and `reviews.question_id` point at `cards.id` with **no** foreign
+key, because history outliving its card is exactly what `restore_orphaned` recovers after
+a `?replace=true` re-import (see "Dangling history" below). A pipeline re-run that deletes
+cards therefore has to delete their scheduling state and grades itself — a cascade would
+have made that automatic at the price of silently killing the recovery path.
+
+`point_events` is the opposite case and does cascade (Р30): a checklist grade cannot be
+read, counted or rendered once its card and point are gone, and what the FSRS optimiser
+needs is in `reviews`, whose `source` column exists to tell derived grades apart there.
 
 ### Embeddings
 

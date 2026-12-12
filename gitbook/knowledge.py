@@ -234,14 +234,24 @@ class PointEvent(SQLModel, table=True):
     ``probe_passed`` records what happened after a ``no_structure`` miss, when the
     atom's own question is shown: did the owner actually know the answer once reminded
     the point exists? That is what separates a structural gap from a knowledge gap.
+
+    Append-only within a card's life, but **not** beyond it (Р30 in ``docs/REWORK.md``):
+    both references cascade. What makes an event useful — rendering a checklist, counting
+    ``miss_streak``, justifying a ``toc`` card — needs the live card and point; once they
+    are gone the row cannot even be displayed. The signal the FSRS optimiser needs is in
+    ``reviews``, whose ``source`` column exists precisely so derived grades can be told
+    apart there.
     """
 
     __tablename__ = "point_events"
 
     id: int | None = Field(default=None, primary_key=True)
     user_id: str = Field(default="", index=True)
-    card_id: str = Field(default="", index=True)
-    point_id: str = Field(default="", index=True)
+    card_id: str = Field(sa_column=_fk("cards.id"))
+    # Р23 — the per-topic card-deduplication pass — rewrites checklists on purpose, so
+    # it has to decide whether a point that survives rewriting keeps its id. If it does
+    # not, its grades go with it.
+    point_id: str = Field(sa_column=_fk("card_points.id"))
     outcome: str = ""             # 'good' | 'weak' | 'no_answer' | 'no_structure'
     probe_passed: bool | None = None
     created_at: float = Field(default=0.0, index=True)

@@ -14,14 +14,36 @@ Tables:
 
 from __future__ import annotations
 
-from sqlalchemy import LargeBinary, Text
+from sqlalchemy import ForeignKey, LargeBinary, Text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Column, Field, SQLModel
+from sqlmodel.sql.sqltypes import AutoString
 
 
 def _empty_doc() -> dict:
     """An empty ProseMirror document."""
     return {"type": "doc", "content": []}
+
+
+def _ref(target: str, *, nullable: bool = False) -> Column:
+    """A uuid-hex reference into the knowledge layer that the database enforces.
+
+    Only the three columns the rework added to ``cards`` use this. A derived card
+    without its topic, fact or edge is garbage, so all three cascade: deleting a topic
+    to run the pipeline over it again (Р28 in ``docs/REWORK.md`` makes that a normal
+    operation) cleans up after itself instead of leaving cards pointing into nothing.
+
+    ``progress.question_id`` and ``reviews.question_id`` deliberately stay unenforced
+    (Р31): history outliving its card is what ``restore_orphaned`` recovers after a
+    ``?replace=true`` re-import. ``user_id`` stays a plain string everywhere — see the
+    conventions note in ``gitbook/knowledge.py``.
+    """
+    return Column(
+        AutoString,
+        ForeignKey(target, ondelete="CASCADE"),
+        nullable=nullable,
+        index=True,
+    )
 
 
 class User(SQLModel, table=True):
@@ -73,9 +95,9 @@ class Card(SQLModel, table=True):
     # 'atomic' | 'synthesis' | 'bridge' | 'toc' | 'legacy'
     # Exactly one of these is set, depending on kind: a synthesis/toc card belongs to a
     # topic, an atomic card to a fact, a bridge card to the edge it was built from.
-    topic_id: str | None = Field(default=None, index=True)
-    fact_id: str | None = Field(default=None, index=True)
-    edge_id: str | None = Field(default=None, index=True)
+    topic_id: str | None = Field(default=None, sa_column=_ref("topics.id", nullable=True))
+    fact_id: str | None = Field(default=None, sa_column=_ref("facts.id", nullable=True))
+    edge_id: str | None = Field(default=None, sa_column=_ref("topic_edges.id", nullable=True))
     # Derived cards appear only once their prerequisite is learnt; null = available.
     unlocked_at: float | None = Field(default=None, index=True)
     # Superseded cards are archived, never deleted: their review history is training
