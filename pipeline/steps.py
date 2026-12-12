@@ -1,0 +1,530 @@
+"""The pipeline itself: material in, atoms and a synthesis card out.
+
+One function per step of `docs/REWORK.md` § 7. Two properties matter more than brevity
+here, and both are deliberate:
+
+**Resumability comes from the data, not from a bookmark.** Every step first asks whether
+its output already exists — a topic that has passages has been split, a passage that has
+facts has been read. So a run can stop anywhere (an unanswered handoff request, a crash,
+a quota) and the same command picks it up. The ``jobs`` table records what happened; it
+is a log, not the resume point. That way a corrupted or hand-edited log cannot cause
+double work, and the state you can see in the database is the state that counts.
+
+**A stop is not a failure.** Under the handoff provider a step raises ``AnswerPending``
+instead of answering. :class:`Run` catches that per item and keeps going, so one pass
+produces *every* request that is currently answerable rather than stopping at the first.
+That is what makes a handoff run take five rounds instead of fifty.
+
+Deduplication is two-tier throughout: the embedder decides the easy cases by cosine
+distance, and the LLM judge is asked only about the grey band between the thresholds —
+the expensive opinion is bought only where it changes the outcome.
+"""
+
+from __future__ import annotations
+
+import uuid
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from sqlmodel import Session
+
+from ai import AnswerPending, LlmError, LlmProvider, get_embedder, get_llm
+from content import CardRepository, doc_to_markdown, doc_to_text, markdown_to_doc
+from gitbook.knowledge import CardPoint, Fact, Passage, Topic
+from gitbook.knowledge_store import (
+    SIMILARITY_REUSE,
+    FactRepository,
+    GraphRepository,
+    JobRepository,
+    PassageRepository,
+    SourceRepository,
+    TopicRepository,
+)
+from gitbook.models import Card, make_engine
+
+from . import prompts
+from .schemas import (
+    CriticReport,
+    CardSet,
+    FactList,
+    PassageSplit,
+    SameThing,
+    SynthesisDraft,
+    TopicPlan,
+)
+
+# Below this, two things are different and nothing is asked. Above
+# ``SIMILARITY_REUSE`` they are the same and nothing is asked either. The band between
+# is the only place the LLM judge earns its cost.
+SIMILARITY_GREY = 0.80
+
+
+@dataclass
+class Context:
+    """Everything a step needs: who owns the data, what answers prompts, where it goes."""
+
+    user_id: str
+    llm: LlmProvider
+    embedder: object
+    engine: object
+    sources: SourceRepository
+    topics: TopicRepository
+    passages: PassageRepository
+    facts: FactRepository
+    graph: GraphRepository
+    jobs: JobRepository
+    cards: CardRepository
+
+    def embed(self, text: str) -> list[float] | None:
+        """One vector, or ``None`` if embeddings are unavailable.
+
+        A missing embedder degrades reuse to exact-title matching rather than stopping
+        the run: the pipeline's job is to produce cards, and dedup is an optimisation
+        over doing that twice.
+        """
+        try:
+            vectors = self.embedder.embed([text])
+        except Exception:  # model not installed, download failed, out of memory
+            return None
+        return vectors[0] if vectors else None
+
+
+def build_context(settings, user_id: str, *, engine=None) -> Context:
+    engine = engine or make_engine(settings.database_url)
+    return Context(
+        user_id=user_id,
+        llm=get_llm(settings),
+        embedder=get_embedder(settings.embeddings_provider, settings.embeddings_model),
+        engine=engine,
+        sources=SourceRepository(engine),
+        topics=TopicRepository(engine),
+        passages=PassageRepository(engine),
+        facts=FactRepository(engine),
+        graph=GraphRepository(engine),
+        jobs=JobRepository(engine),
+        cards=CardRepository(engine),
+    )
+
+
+@dataclass
+class Run:
+    """One pass over the pipeline: what it produced, what it is waiting for."""
+
+    ctx: Context
+    pending: list[Path] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
+    done: list[str] = field(default_factory=list)
+    skipped: list[str] = field(default_factory=list)
+
+    def step(self, kind: str, payload: dict, call):
+        """Run one step, turning its two expected outcomes into recorded state.
+
+        Returns the step's result, or ``None`` when it is waiting for an answer or
+        failed — callers treat ``None`` as "not yet" and move on to their siblings.
+        """
+        try:
+            result = call()
+        except AnswerPending as pending:
+            self.pending.append(pending.request_path)
+            self.ctx.jobs.record(self.ctx.user_id, kind=kind,
+                                 status=JobRepository.WAITING, payload=payload)
+            return None
+        except LlmError as error:
+            message = f"{kind}: {error}"
+            self.errors.append(message)
+            self.ctx.jobs.record(self.ctx.user_id, kind=kind,
+                                 status=JobRepository.FAILED, payload=payload,
+                                 error=str(error))
+            return None
+        self.done.append(kind)
+        self.ctx.jobs.record(self.ctx.user_id, kind=kind, status=JobRepository.DONE,
+                             payload=payload)
+        return result
+
+    def skip(self, kind: str) -> None:
+        self.skipped.append(kind)
+
+    @property
+    def waiting(self) -> int:
+        return len(self.pending)
+
+
+# ------------------------------------------------------------------ step 1: ingest
+
+
+def ingest_card(ctx: Context, card_id: str) -> object:
+    """Step 1 — an existing card becomes a source. Idempotent per card.
+
+    The card's answer is converted to Markdown rather than plain text on purpose: plain
+    text collapses whitespace and would hand the model unreadable code (see
+    :func:`content.doc_to_markdown`).
+    """
+    with Session(ctx.engine) as session:
+        card = session.get(Card, card_id)
+    if card is None or card.user_id != ctx.user_id:
+        raise ValueError(f"card {card_id} not found for this owner")
+
+    for existing in ctx.sources.list(ctx.user_id):
+        if (existing.meta or {}).get("card_id") == card_id:
+            return existing
+
+    title = doc_to_text(card.question).strip() or "(без вопроса)"
+    body = doc_to_markdown(card.answer).strip()
+    if not body:
+        raise ValueError(f"card {card_id} has no answer to split")
+    return ctx.sources.create(
+        ctx.user_id, kind="legacy_card", title=title, text=body,
+        meta={"card_id": card_id, "theme": card.theme, "subtheme": card.subtheme},
+    )
+
+
+def ingest_text(ctx: Context, title: str, text: str, *, kind: str = "text") -> object:
+    """Step 1 — pasted text or a file becomes a source."""
+    if not text.strip():
+        raise ValueError("nothing to ingest: the text is empty")
+    return ctx.sources.create(ctx.user_id, kind=kind, title=title, text=text)
+
+
+# -------------------------------------------------------------------- step 2: plan
+
+
+def plan_topics(ctx: Context, source) -> TopicPlan:
+    """Step 2 — the material's tree of topics. Asked once per source, then remembered.
+
+    The plan is the one answer in the pipeline with no table of its own: its *effects*
+    are topics and edges, which is not enough to reconstruct it. So it is parked on the
+    source's ``meta``. Without that, every resume would re-ask the most expensive step
+    in the pipeline and pay for it again.
+    """
+    # Re-read: the caller may hold the Source as it was before an earlier pass parked
+    # the plan on it, and a stale object here would mean paying for the plan twice.
+    fresh = ctx.sources.get(ctx.user_id, source.id) or source
+    stored = (fresh.meta or {}).get("plan")
+    if stored:
+        return TopicPlan.model_validate(stored)
+    plan = ctx.llm.ask("plan", TopicPlan, prompts.plan(source.title),
+                       source=source.text)
+    ctx.sources.merge_meta(ctx.user_id, source.id, {"plan": plan.model_dump()})
+    return plan
+
+
+# ------------------------------------------------------------------- step 3: reuse
+
+
+def reuse_topics(ctx: Context, source, plan: TopicPlan) -> list[Topic]:
+    """Step 3 — map the plan onto the owner's existing topics, creating what is new.
+
+    Nesting is recorded as ``part_of`` edges rather than a parent column, because a
+    topic may legitimately sit under more than one parent. Parents are resolved by the
+    title the plan itself used, so a plan can nest topics it created in the same pass.
+    """
+    by_title: dict[str, Topic] = {}
+    order = _in_parent_order(plan)
+
+    for planned in order:
+        embedding = ctx.embed(f"{planned.title}. {planned.scope}")
+        topic = _reuse_or_judge(ctx, planned, embedding, plan.language, source.id)
+        by_title[planned.title] = topic
+
+    for planned in order:
+        if not planned.parent:
+            continue
+        child, parent = by_title.get(planned.title), by_title.get(planned.parent)
+        if child is None or parent is None or child.id == parent.id:
+            continue
+        ctx.graph.upsert_edge(ctx.user_id, from_topic_id=child.id,
+                              to_topic_id=parent.id, kind="part_of", weight=1.0,
+                              signals={"source": "plan", "source_id": source.id})
+    return [by_title[p.title] for p in order]
+
+
+def _in_parent_order(plan: TopicPlan):
+    """Roots first, so a child never looks for a parent that does not exist yet."""
+    titles = {t.title for t in plan.topics}
+    roots = [t for t in plan.topics if not t.parent or t.parent not in titles]
+    rest = [t for t in plan.topics if t not in roots]
+    return roots + rest
+
+
+def _reuse_or_judge(ctx: Context, planned, embedding, language: str,
+                    source_id: str) -> Topic:
+    """Reuse an existing topic, ask the judge about the grey band, or create a new one."""
+    exact = ctx.topics.by_title(ctx.user_id, planned.title)
+    if exact is not None:
+        return exact
+
+    if embedding is not None:
+        near = ctx.topics.find_similar(ctx.user_id, embedding, limit=1,
+                                       min_similarity=SIMILARITY_GREY)
+        if near:
+            candidate, score = near[0]
+            if score >= SIMILARITY_REUSE:
+                return candidate
+            verdict = ctx.llm.ask(
+                "judge", SameThing,
+                prompts.judge_same_topic(planned.title, planned.scope,
+                                         candidate.title, candidate.scope),
+            )
+            if verdict.same:
+                return candidate
+
+    return ctx.topics.create(
+        ctx.user_id, title=planned.title, scope=planned.scope,
+        language=language, embedding=embedding, source_id=source_id,
+        depth_status="open",
+    )
+
+
+# ------------------------------------------------------------------- step 4: split
+
+
+def split_topic(ctx: Context, topic: Topic, source) -> list[Passage]:
+    """Step 4 — the topic's text as passages. Skips a topic that already has them."""
+    existing = ctx.passages.list_for_topic(ctx.user_id, topic.id)
+    if existing:
+        return existing
+    answer = ctx.llm.ask("split", PassageSplit,
+                         prompts.split(topic.title, topic.scope), source=source.text)
+    rows = []
+    for index, draft in enumerate(answer.passages):
+        text = draft.text.strip()
+        if not text:
+            continue
+        rows.append(ctx.passages.create(
+            ctx.user_id, topic_id=topic.id, text=text, source_id=source.id,
+            source_span={"heading": draft.heading}, position=float(index),
+        ))
+    return rows
+
+
+# ------------------------------------------------------------------- step 5: facts
+
+
+def extract_facts(ctx: Context, topic: Topic, passage: Passage) -> list[Fact]:
+    """Step 5 — the passage's atomic statements, deduplicated against what is known.
+
+    Guarded two ways, because either guard alone has a blind spot. Facts rows prove the
+    passage was read — unless **every** statement in it turned out to be a duplicate of
+    a fact owned by an earlier passage, in which case this passage owns no rows at all
+    and would be re-read on every later pass, paid for every time. The log covers that
+    case; the rows cover a log that was never written or has been cleared.
+    """
+    existing = ctx.facts.list_for_passage(ctx.user_id, passage.id)
+    if existing:
+        return existing
+    if ctx.jobs.has_done(ctx.user_id, "facts", "passage_id", passage.id):
+        # Read before, and everything in it was already known: the topic's facts are
+        # the result, this passage simply contributed nothing new.
+        return ctx.facts.list_for_topic(ctx.user_id, topic.id)
+
+    heading = (passage.source_span or {}).get("heading", "")
+    answer = ctx.llm.ask("facts", FactList, prompts.facts(topic.title, heading),
+                         source=passage.text)
+
+    rows: list[Fact] = []
+    for draft in answer.facts:
+        statement = draft.statement.strip()
+        if not statement:
+            continue
+        rows.append(_dedupe_fact(ctx, topic, passage, statement, draft.importance))
+    return rows
+
+
+def _dedupe_fact(ctx: Context, topic: Topic, passage: Passage, statement: str,
+                 importance: str) -> Fact:
+    """The same statement twice is one fact in two topics — that is the overlap signal."""
+    embedding = ctx.embed(statement)
+    if embedding is not None:
+        near = ctx.facts.find_similar(ctx.user_id, embedding, limit=1,
+                                      min_similarity=SIMILARITY_GREY)
+        if near:
+            candidate, score = near[0]
+            same = score >= SIMILARITY_REUSE
+            if not same:
+                same = ctx.llm.ask(
+                    "judge", SameThing,
+                    prompts.judge_same_fact(statement, candidate.statement),
+                ).same
+            if same:
+                ctx.facts.attach_topics(candidate.id, [topic.id])
+                return candidate
+
+    return ctx.facts.create(
+        ctx.user_id, statement=statement, topic_ids=[topic.id],
+        passage_id=passage.id, embedding=embedding, importance=importance,
+    )
+
+
+# ------------------------------------------------------------------- step 6: cards
+
+
+def write_cards(ctx: Context, topic: Topic, passage: Passage,
+                facts: list[Fact]) -> list[Card]:
+    """Step 6 — one or two atomic cards per fact. Skips facts that already have one.
+
+    Returns **every** live card of these facts, not only the new ones: the critic runs
+    after this step, and a run that stopped between the two would otherwise leave those
+    cards unjudged for good.
+    """
+    existing = [c for c in ctx.cards.for_facts(ctx.user_id, [f.id for f in facts])
+                if not c.archived]
+    covered = {c.fact_id for c in existing}
+    missing = [f for f in facts if f.id not in covered]
+    if not missing:
+        return existing
+
+    heading = (passage.source_span or {}).get("heading", "")
+    numbered = _numbered([f.statement for f in missing])
+    answer = ctx.llm.ask("cards", CardSet, prompts.cards(topic.title, heading),
+                         source=f"{passage.text}\n\n### Facts\n{numbered}")
+
+    created = list(existing)
+    for draft in answer.cards:
+        if not 0 <= draft.fact_index < len(missing):
+            continue  # an index the model invented: the fact it meant is unknowable
+        fact = missing[draft.fact_index]
+        created.append(ctx.cards.create(ctx.user_id, {
+            "question": markdown_to_doc(draft.question),
+            "answer": markdown_to_doc(draft.answer),
+            "kind": "atomic",
+            "topic_id": topic.id,
+            "fact_id": fact.id,
+            "theme": topic.title,
+            "position": passage.position,
+        }))
+    return created
+
+
+# --------------------------------------------------------------- step 7: synthesis
+
+
+def write_synthesis(ctx: Context, topic: Topic) -> Card | None:
+    """Step 7 — the topic's synthesis card, plus a checklist point per core fact."""
+    if ctx.cards.for_topic(ctx.user_id, topic.id, kind="synthesis"):
+        return None
+    core = [f for f in ctx.facts.list_for_topic(ctx.user_id, topic.id)
+            if f.importance == "core"]
+    if not core:
+        return None
+
+    answer = ctx.llm.ask(
+        "synthesis", SynthesisDraft, prompts.synthesis(topic.title, topic.scope),
+        source=f"{topic.title}\n\n### Core facts\n{_numbered([f.statement for f in core])}",
+    )
+    card = ctx.cards.create(ctx.user_id, {
+        "question": markdown_to_doc(answer.question),
+        "answer": markdown_to_doc(answer.answer),
+        "kind": "synthesis",
+        "topic_id": topic.id,
+        "theme": topic.title,
+    })
+
+    with Session(ctx.engine) as session:
+        for index, point in enumerate(answer.points):
+            if not 0 <= point.fact_index < len(core):
+                continue
+            session.add(CardPoint(
+                id=uuid.uuid4().hex, card_id=card.id,
+                fact_id=core[point.fact_index].id, label=point.label.strip(),
+                position=float(index),
+            ))
+        session.commit()
+    return card
+
+
+# ------------------------------------------------------------------ step 8: critic
+
+
+def criticise(ctx: Context, topic: Topic, passage: Passage,
+              cards: list[Card]) -> dict[str, int]:
+    """Step 8 — judge the passage's cards; fix what wording can fix, archive the rest.
+
+    The journal's rule is "a bad card is regenerated once, then dropped". The critic
+    returns the correction in the same answer, so that one regeneration costs one call
+    instead of two; a card the critic cannot save is archived rather than deleted,
+    because an archived card still carries whatever history it has.
+    """
+    if not cards:
+        return {"ok": 0, "fixed": 0, "archived": 0}
+
+    numbered = "\n\n".join(
+        f"[{i}] Q: {doc_to_markdown(c.question)}\n    A: {doc_to_markdown(c.answer)}"
+        for i, c in enumerate(cards)
+    )
+    report = ctx.llm.ask("critic", CriticReport, prompts.critic(topic.title),
+                         source=f"{passage.text}\n\n### Cards\n{numbered}")
+
+    counts = {"ok": 0, "fixed": 0, "archived": 0}
+    for verdict in report.verdicts:
+        if not 0 <= verdict.card_index < len(cards):
+            continue
+        card = cards[verdict.card_index]
+        if verdict.ok:
+            counts["ok"] += 1
+        elif verdict.fixed_question.strip() and verdict.fixed_answer.strip():
+            ctx.cards.update(ctx.user_id, card.id, {
+                "question": markdown_to_doc(verdict.fixed_question),
+                "answer": markdown_to_doc(verdict.fixed_answer),
+            })
+            counts["fixed"] += 1
+        else:
+            ctx.cards.archive(ctx.user_id, card.id)
+            counts["archived"] += 1
+    return counts
+
+
+def _numbered(items: list[str]) -> str:
+    return "\n".join(f"[{i}] {text}" for i, text in enumerate(items))
+
+
+# ------------------------------------------------------------------------- the run
+
+
+def run_source(ctx: Context, source) -> Run:
+    """Steps 2–8 over one source, as far as the answers available allow.
+
+    Every stop is recorded and the pass continues with the next sibling, so one
+    invocation produces every request that is currently answerable. Run it again after
+    answering them.
+    """
+    run = Run(ctx)
+
+    plan = run.step("plan", {"source_id": source.id},
+                    lambda: plan_topics(ctx, source))
+    if plan is None:
+        return run
+
+    topics = run.step("reuse", {"source_id": source.id},
+                      lambda: reuse_topics(ctx, source, plan))
+    if topics is None:
+        return run
+
+    for topic in topics:
+        passages = run.step("split", {"topic_id": topic.id},
+                            lambda t=topic: split_topic(ctx, t, source))
+        if passages is None:
+            continue
+
+        for passage in passages:
+            facts = run.step("facts", {"passage_id": passage.id},
+                             lambda t=topic, p=passage: extract_facts(ctx, t, p))
+            if facts is None:
+                continue
+            cards = run.step("cards", {"passage_id": passage.id},
+                             lambda t=topic, p=passage, f=facts:
+                                 write_cards(ctx, t, p, f))
+            if cards is None:
+                continue
+            # The critic edits cards instead of creating rows, so the log is what says
+            # it already ran for this passage (JobRepository.has_done explains why).
+            if not cards:
+                run.skip("critic")
+            elif ctx.jobs.has_done(ctx.user_id, "critic", "passage_id", passage.id):
+                run.skip("critic")
+            else:
+                run.step("critic", {"passage_id": passage.id},
+                         lambda t=topic, p=passage, c=cards: criticise(ctx, t, p, c))
+
+        run.step("synthesis", {"topic_id": topic.id},
+                 lambda t=topic: write_synthesis(ctx, t))
+    return run

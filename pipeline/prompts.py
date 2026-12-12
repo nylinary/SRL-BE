@@ -1,0 +1,207 @@
+"""The instructions behind each step. One function per role, text only.
+
+Kept apart from the code that runs them for one reason: these are the pipeline's quality.
+When a run comes back badly, this is the file that changes, and a prompt diff should be
+readable on its own, next to the run it fixed.
+
+Written in English deliberately. The material and the cards are Russian, but instruction
+following is more reliable in English across the models this may run on (see Р19 — a free
+or local model is an expected transport), so every prompt states the language rule
+explicitly instead of relying on the model to mirror the source.
+
+The rules below are not invented here: atomicity comes from `docs/REWORK.md` § 6.1, the
+checklist from § 6.2. If they disagree, the journal wins and this file is wrong.
+"""
+
+from __future__ import annotations
+
+# Appended wherever the model writes content the owner will read.
+LANGUAGE_RULE = (
+    "Write every question, answer, label and statement in the SAME LANGUAGE as the "
+    "source material. Keep code, identifiers and library names exactly as they appear. "
+    "Do not translate technical terms that the source leaves in English."
+)
+
+# docs/REWORK.md § 6.1. The whole point of the rework: one card, one fact.
+ATOMICITY_RULES = """Atomicity rules for a card:
+- exactly one fact, with one unambiguous answer;
+- the answer is at most ~15 words (code may be longer, but only one snippet);
+- the question makes sense on its own, with no memory of the surrounding text;
+- no list longer than three items in an answer — if it needs more, it is several facts;
+- the question must not contain the answer, nor hint at it, nor give away its shape;
+- do not ask "what is X?" when the fact is about one property of X: ask about that
+  property."""
+
+
+def plan(title: str) -> str:
+    """Step 2 — material → a tree of topics, before anything is generated."""
+    return f"""The source is one piece of study material, titled "{title}".
+
+Produce the tree of topics it actually contains — not a tree of what the subject could
+cover. Rules:
+
+- a topic is something the owner could be asked to tell in full, in an interview;
+- split into subtopics only where the material itself goes into a separate mechanism,
+  not merely a separate paragraph. Set `parent` to the parent's exact title;
+- `scope` must say what belongs AND what does not. It is what keeps later steps from
+  drifting outside the material;
+- `expected_facts` is how many separate, memorisable facts the text supports for that
+  topic. Count, do not guess round numbers;
+- if the material is really one topic, return exactly one. A single topic is a valid
+  plan and better than an invented hierarchy;
+- `dropped` lists what you deliberately left out (filler, repetition, the author's
+  asides) and why.
+
+Invent nothing. Every topic must be supported by text that is actually there.
+
+{LANGUAGE_RULE}"""
+
+
+def judge_same_topic(a_title: str, a_scope: str, b_title: str, b_scope: str) -> str:
+    """Step 3 — the grey zone of topic reuse, where vectors are not decisive."""
+    return f"""Two topics are close enough that it is unclear whether they are the same
+thing. Decide whether they should be ONE topic in a personal knowledge base.
+
+A:
+  title: {a_title}
+  scope: {a_scope}
+
+B:
+  title: {b_title}
+  scope: {b_scope}
+
+They are the same topic when a person studying A would expect everything in B to be part
+of it, and the other way round. They are different when one is a mechanism inside the
+other, when they share vocabulary but answer different questions, or when merging them
+would make a single card set too big to tell in one sitting.
+
+Prefer "different" when unsure: a false merge silently loses knowledge, a false split
+only costs a duplicate the owner can merge later."""
+
+
+def split(title: str, scope: str) -> str:
+    """Step 4 — the topic's text → passages, one thought each."""
+    return f"""Split the source text of the topic "{title}" into passages.
+
+The topic's scope: {scope}
+
+Rules:
+
+- 3 to 8 passages. One thought per passage: a passage is what you would read once
+  before being asked about it;
+- use the source's own words. Reorder and drop, do not rewrite; keep code blocks whole
+  and attached to the passage that explains them;
+- a code sample without its explanation is not a passage. Put them together;
+- cut filler: greetings, repetition, "as we said above", the author's asides. List what
+  you cut in `dropped`;
+- text outside this topic's scope is not yours to split: leave it out and say so in
+  `dropped`;
+- `heading` is a few words naming the passage, in the source's language.
+
+{LANGUAGE_RULE}"""
+
+
+def facts(title: str, heading: str) -> str:
+    """Step 5 — a passage → atomic statements."""
+    return f"""Extract the facts from this passage of the topic "{title}" (passage:
+"{heading}").
+
+A fact is ONE complete statement that could be true or false on its own:
+
+- self-contained: no "this", "it", "as above". Name the thing each time;
+- one claim per fact. "A does X and B does Y" is two facts;
+- a code sample is not a fact; the rule it demonstrates is. Write the rule;
+- mark `core` when the owner could not claim to know "{title}" without it, `detail`
+  otherwise. Be strict: most facts in a passage are details, and marking everything
+  core makes the mark useless;
+- extract only what the passage says. If the passage implies something widely known but
+  does not state it, leave it out.
+
+Return them in the order the passage makes them.
+
+{LANGUAGE_RULE}"""
+
+
+def judge_same_fact(a: str, b: str) -> str:
+    """Step 5 — the grey zone of fact deduplication."""
+    return f"""Two statements are close enough that it is unclear whether they are the
+same fact.
+
+A: {a}
+B: {b}
+
+They are the same fact when knowing one means you would answer a question about the
+other correctly — the same claim in different words. They are different when one is
+more specific, when they would be graded separately, or when forgetting one would not
+imply forgetting the other.
+
+Prefer "different" when unsure: merging two facts silently loses one of them."""
+
+
+def cards(title: str, heading: str) -> str:
+    """Step 6 — facts → atomic cards."""
+    return f"""Write cards for the numbered facts below, from the topic "{title}"
+(passage: "{heading}").
+
+{ATOMICITY_RULES}
+
+Further rules:
+
+- one card per fact normally; two only when the fact genuinely has two directions worth
+  testing separately (for example a term → its meaning, and the meaning → the term);
+- set `fact_index` to the 0-based index of the fact the card tests;
+- questions and answers are Markdown. Use a fenced code block when the answer IS code;
+- never ask about the source itself ("what does the text say about…"). Ask about the
+  subject;
+- if a fact cannot be made into a card that satisfies the rules, skip it rather than
+  writing a bad card. Skipping is a result; a vague card is not.
+
+{LANGUAGE_RULE}"""
+
+
+def synthesis(title: str, scope: str) -> str:
+    """Step 7 — the topic's synthesis card and the checklist it is graded by."""
+    return f"""Write the synthesis card for the topic "{title}".
+
+The topic's scope: {scope}
+
+The owner will be asked to tell this whole topic out loud, then grade themselves against
+your checklist, point by point. So:
+
+- `question` asks for the topic as a whole, and names the frame they should keep to
+  (for example "tell what a decorator is, how it works, and what kinds there are"). It
+  must not list the points — that would be the answer;
+- `answer` is the model retelling: what a complete answer contains, in order, structured
+  so that it can be compared point by point. Markdown, with headings or a list;
+- `points` is the checklist. One point per CORE fact from the numbered list below,
+  in the order a person would naturally tell them. `label` is the few words the owner
+  checks themselves against ("why wraps is needed"), not the answer itself;
+- the labels must be recognisable without the answer: the owner reads them AFTER
+  telling, to see what they missed.
+
+{LANGUAGE_RULE}"""
+
+
+def critic(title: str) -> str:
+    """Step 8 — judge each card against its source passage, and fix what can be fixed."""
+    return f"""Judge each numbered card below against the passage it was made from
+(topic: "{title}").
+
+A card is NOT ok when any of these holds — use these exact labels in `problems`:
+
+- `unsupported` — the answer says something the passage does not support;
+- `ambiguous` — more than one answer would be correct as the question is worded;
+- `hint-in-question` — the question contains or telegraphs its answer;
+- `not-atomic` — the answer carries more than one fact, or a list of more than three;
+- `duplicate` — another card in this same list tests the same fact.
+
+{ATOMICITY_RULES}
+
+For every card that is not ok, give `fixed_question` and `fixed_answer` IF the card can
+be saved by rewording. Leave them empty when the problem is the card's existence, not
+its wording — a card that is unsupported or duplicate is usually not fixable, and
+dropping it is the right answer.
+
+Be strict. A card you pass goes into the owner's memory for years.
+
+{LANGUAGE_RULE}"""

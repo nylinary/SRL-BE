@@ -27,6 +27,7 @@ from sqlmodel import Session, select
 from .knowledge import (
     Fact,
     FactTopic,
+    Job,
     Passage,
     Source,
     Topic,
@@ -72,6 +73,22 @@ class SourceRepository:
                 select(Source).where(Source.user_id == user_id)
                 .order_by(Source.created_at.desc())
             ).all())
+
+    def merge_meta(self, user_id: str, source_id: str, extra: dict) -> Source | None:
+        """Merge keys into ``meta``. Used to park a step's answer on its source.
+
+        The topic plan lives here: it is the one pipeline answer with no table of its
+        own, and re-asking for it on every resume would be paid for every time.
+        """
+        with Session(self.engine) as session:
+            row = session.get(Source, source_id)
+            if row is None or row.user_id != user_id:
+                return None
+            row.meta = {**(row.meta or {}), **extra}
+            session.add(row)
+            session.commit()
+            session.refresh(row)
+            return row
 
 
 class TopicRepository:
@@ -266,6 +283,15 @@ class FactRepository:
                 select(Fact)
                 .join(FactTopic, FactTopic.fact_id == Fact.id)
                 .where(Fact.user_id == user_id, FactTopic.topic_id == topic_id)
+                .order_by(Fact.created_at)
+            ).all())
+
+    def list_for_passage(self, user_id: str, passage_id: str) -> list[Fact]:
+        """Facts extracted from one passage — how the pipeline knows a step is done."""
+        with Session(self.engine) as session:
+            return list(session.exec(
+                select(Fact)
+                .where(Fact.user_id == user_id, Fact.passage_id == passage_id)
                 .order_by(Fact.created_at)
             ).all())
 
@@ -488,3 +514,81 @@ class GraphRepository:
             session.delete(row)
             session.commit()
             return True
+
+
+class JobRepository:
+    """The pipeline's run log: one row per step attempt.
+
+    The rows are not what makes a run resumable — the data is (a topic that already has
+    passages has been split). They are what makes a run *accountable*: which steps ran,
+    which are still waiting for an answer, which failed and with what error. Stage 3's
+    API reads the same table to show a run's progress.
+    """
+
+    # A step that has produced its output; anything else may be retried.
+    DONE = "done"
+    WAITING = "waiting"   # the handoff provider has written a request; nobody answered yet
+    FAILED = "failed"
+    RUNNING = "running"
+
+    def __init__(self, engine) -> None:
+        self.engine = engine
+
+    def record(self, user_id: str, *, kind: str, status: str,
+               payload: dict | None = None, error: str = "",
+               attempts: int = 1) -> Job:
+        """Append one attempt. Jobs are a log, so nothing is overwritten."""
+        now = time.time()
+        row = Job(
+            id=_new_id(), user_id=user_id, kind=kind, status=status,
+            payload=dict(payload or {}), error=error[:4000], attempts=attempts,
+            created_at=now, started_at=now,
+            finished_at=now if status in (self.DONE, self.FAILED) else 0.0,
+        )
+        with Session(self.engine) as session:
+            session.add(row)
+            session.commit()
+            session.refresh(row)
+            return row
+
+    def list(self, user_id: str, *, kind: str | None = None,
+             status: str | None = None, limit: int = 500) -> list[Job]:
+        with Session(self.engine) as session:
+            statement = select(Job).where(Job.user_id == user_id)
+            if kind:
+                statement = statement.where(Job.kind == kind)
+            if status:
+                statement = statement.where(Job.status == status)
+            return list(session.exec(
+                statement.order_by(Job.created_at).limit(limit)
+            ).all())
+
+    def has_done(self, user_id: str, kind: str, key: str, value: str) -> bool:
+        """Has this step already finished for this thing?
+
+        Most steps are resumable from their own output: a passage that has facts has
+        been read. A step whose output is an *edit* — the critic rewords and archives
+        cards, it creates nothing — has no such trace, so for those the log is the
+        resume point. Without this a critic that ran once would be re-run on every
+        later pass, judging cards it had already corrected.
+        """
+        with Session(self.engine) as session:
+            rows = session.exec(
+                select(Job.payload).where(
+                    Job.user_id == user_id, Job.kind == kind, Job.status == self.DONE
+                )
+            ).all()
+        return any((payload or {}).get(key) == value for payload in rows)
+
+    def summary(self, user_id: str) -> dict[str, dict[str, int]]:
+        """``{kind: {status: count}}`` — the shape a run report prints."""
+        with Session(self.engine) as session:
+            rows = session.exec(
+                select(Job.kind, Job.status, func.count())
+                .where(Job.user_id == user_id)
+                .group_by(Job.kind, Job.status)
+            ).all()
+        out: dict[str, dict[str, int]] = {}
+        for kind, status, count in rows:
+            out.setdefault(kind, {})[status] = int(count)
+        return out

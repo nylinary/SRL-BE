@@ -7,7 +7,9 @@ place that understands that schema:
 
 - :func:`render_doc` — ProseMirror JSON → HTML (for the study view and list previews)
 - :func:`doc_to_text` — ProseMirror JSON → plain text (search, "has answer?")
-- :func:`markdown_to_doc` — Markdown → ProseMirror JSON (the one-time GitBook import)
+- :func:`doc_to_markdown` — ProseMirror JSON → Markdown (what the AI pipeline reads)
+- :func:`markdown_to_doc` — Markdown → ProseMirror JSON (the GitBook import, and the
+  pipeline's generated cards)
 - :class:`CardRepository` — CRUD over the ``cards`` table
 """
 
@@ -133,6 +135,123 @@ def doc_to_text(doc: dict | None) -> str:
 
     walk(doc)
     return " ".join("".join(parts).split())
+
+
+def doc_to_markdown(doc: dict | None) -> str:
+    """ProseMirror JSON → Markdown, structure and code intact.
+
+    Not a duplicate of :func:`doc_to_text`, which ends by collapsing every run of
+    whitespace — right for search and "does this card have an answer?", fatal for a
+    pipeline prompt: a code sample arrives as one unreadable line and the model is asked
+    to reason about mangled Python.
+
+    This is the inverse of :func:`markdown_to_doc` and the pipeline's input format:
+    fenced code keeps its newlines and language, headings keep their level, lists stay
+    lists. Unknown node types fall back to their text, so a document is never silently
+    emptied.
+    """
+    if not doc:
+        return ""
+
+    def inline(nodes: list) -> str:
+        out = []
+        for node in nodes or []:
+            if node.get("type") == "hardBreak":
+                out.append("  \n")
+                continue
+            text = node.get("text", "")
+            if not text:
+                # An inline node we do not know (an image, say): keep any text it holds.
+                text = _node_text(node)
+            for mark in node.get("marks", []):
+                kind = mark.get("type")
+                if kind == "bold":
+                    text = f"**{text}**"
+                elif kind == "italic":
+                    text = f"*{text}*"
+                elif kind == "code":
+                    text = f"`{text}`"
+                elif kind == "strike":
+                    text = f"~~{text}~~"
+                elif kind == "link":
+                    href = (mark.get("attrs") or {}).get("href", "")
+                    text = f"[{text}]({href})"
+            out.append(text)
+        return "".join(out)
+
+    def block(node: dict, depth: int = 0) -> list[str]:
+        kind = node.get("type")
+        children = node.get("content") or []
+        pad = "  " * depth
+
+        if kind == "paragraph":
+            return [pad + inline(children)]
+        if kind == "heading":
+            level = int((node.get("attrs") or {}).get("level", 1))
+            return ["#" * max(1, min(level, 6)) + " " + inline(children)]
+        if kind == "codeBlock":
+            language = (node.get("attrs") or {}).get("language") or ""
+            code = _node_text(node).rstrip("\n")
+            return [f"```{language}", code, "```"]
+        if kind == "blockquote":
+            inner = []
+            for child in children:
+                inner += block(child, depth)
+            return ["> " + line if line else ">" for line in inner]
+        if kind in ("bulletList", "orderedList"):
+            lines = []
+            for index, item in enumerate(children, start=1):
+                marker = "- " if kind == "bulletList" else f"{index}. "
+                item_lines = []
+                for child in item.get("content") or []:
+                    item_lines += block(child, depth + 1)
+                item_lines = [line.strip() for line in item_lines if line.strip()]
+                if not item_lines:
+                    continue
+                lines.append(pad + marker + item_lines[0])
+                lines += [pad + "  " + line for line in item_lines[1:]]
+            return lines
+        if kind == "table":
+            return _table_markdown(children, inline)
+        if kind == "horizontalRule":
+            return ["---"]
+        if kind == "image":
+            attrs = node.get("attrs") or {}
+            src = attrs.get("src") or ""
+            # Inline base64 would bury the prompt in megabytes of data URL.
+            label = attrs.get("alt") or "image"
+            return [f"![{label}]({'<data>' if src.startswith('data:') else src})"]
+        if kind == "text":
+            return [pad + inline([node])]
+
+        lines = []
+        for child in children:
+            lines += block(child, depth)
+        return lines
+
+    blocks: list[str] = []
+    for node in doc.get("content") or []:
+        rendered = [line for line in block(node)]
+        if rendered:
+            blocks.append("\n".join(rendered))
+    return "\n\n".join(b for b in blocks if b.strip())
+
+
+def _table_markdown(rows: list, inline) -> list[str]:
+    """A ProseMirror table as a pipe table; the first row is treated as the header."""
+    out: list[str] = []
+    for index, row in enumerate(rows or []):
+        cells = []
+        for cell in row.get("content") or []:
+            parts = [inline(child.get("content") or [])
+                     for child in cell.get("content") or []]
+            cells.append(" ".join(p for p in parts if p).strip())
+        if not cells:
+            continue
+        out.append("| " + " | ".join(cells) + " |")
+        if index == 0:
+            out.append("|" + "|".join([" --- "] * len(cells)) + "|")
+    return out
 
 
 # ---------------------------------------------------- markdown -> ProseMirror
@@ -408,6 +527,8 @@ class CardRepository:
         return card if card is not None and card.user_id == user_id else None
 
     def create(self, user_id: str, data: dict) -> Card:
+        """Create a card. The rework fields are optional, so one writer serves both
+        hand-authored cards (no ``kind`` → ``legacy``) and the AI pipeline's output."""
         now = time.time()
         position = data.get("position")
         card = Card(
@@ -422,6 +543,12 @@ class CardRepository:
             source_extract_id=data.get("source_extract_id"),
             created_at=now,
             updated_at=now,
+            kind=(data.get("kind") or "legacy").strip(),
+            topic_id=data.get("topic_id"),
+            fact_id=data.get("fact_id"),
+            edge_id=data.get("edge_id"),
+            unlocked_at=data.get("unlocked_at"),
+            archived=bool(data.get("archived", False)),
         )
         with Session(self.engine) as session:
             session.add(card)
@@ -449,6 +576,37 @@ class CardRepository:
             if card is None or card.user_id != user_id:
                 return False
             session.delete(card)
+            session.commit()
+            return True
+
+    def for_facts(self, user_id: str, fact_ids: list[str]) -> list[Card]:
+        """Cards already made from these facts — how the pipeline resumes idempotently."""
+        if not fact_ids:
+            return []
+        with Session(self.engine) as session:
+            return list(session.exec(
+                select(Card).where(Card.user_id == user_id,
+                                   Card.fact_id.in_(fact_ids))
+            ).all())
+
+    def for_topic(self, user_id: str, topic_id: str, *,
+                  kind: str | None = None) -> list[Card]:
+        with Session(self.engine) as session:
+            statement = select(Card).where(Card.user_id == user_id,
+                                           Card.topic_id == topic_id)
+            if kind:
+                statement = statement.where(Card.kind == kind)
+            return list(session.exec(statement.order_by(Card.position)).all())
+
+    def archive(self, user_id: str, card_id: str) -> bool:
+        """Retire a card without deleting it: its review history is training data."""
+        with Session(self.engine) as session:
+            card = session.get(Card, card_id)
+            if card is None or card.user_id != user_id:
+                return False
+            card.archived = True
+            card.updated_at = time.time()
+            session.add(card)
             session.commit()
             return True
 

@@ -1,0 +1,243 @@
+"""The pipeline as a command line tool — stage 2 of the rework.
+
+    uv run python -m pipeline ingest-card <card-id>     # step 1
+    uv run python -m pipeline run <source-id>           # steps 2–8, resumable
+    uv run python -m pipeline pending                   # what is waiting for an answer
+    uv run python -m pipeline show <source-id>          # what the run produced
+    uv run python -m pipeline cost                      # tokens and projected money
+
+No UI, on purpose: stage 2 exists to judge the *output*, and a screen would only get in
+the way of reading it. ``run`` is safe to repeat — it does the work that is still
+undone and reports what it is waiting for.
+
+Under ``LLM_PROVIDER=handoff`` a full run takes a few rounds of: ``run`` → answer the
+files it names → ``run`` again. Each round produces every request that is answerable at
+that point, so the number of rounds is the pipeline's depth (six), not its width.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from ai.handoff_provider import HandoffProvider  # noqa: E402
+from content import doc_to_markdown  # noqa: E402
+from gitbook.config import Settings, load_dotenv  # noqa: E402
+from gitbook.knowledge import CardPoint  # noqa: E402
+from pipeline.steps import (  # noqa: E402
+    Context,
+    build_context,
+    ingest_card,
+    ingest_text,
+    run_source,
+)
+
+
+def _context(user_id: str | None) -> Context:
+    load_dotenv()
+    settings = Settings.from_env()
+    owner = user_id or os.environ.get("PIPELINE_USER_ID", "").strip()
+    if not owner:
+        raise SystemExit(
+            "No owner given. Pass --user <id>, or set PIPELINE_USER_ID. "
+            "The pipeline writes per-user rows and refuses to guess whose they are."
+        )
+    return build_context(settings, owner)
+
+
+def _source_or_die(ctx: Context, source_id: str):
+    source = ctx.sources.get(ctx.user_id, source_id)
+    if source is None:
+        raise SystemExit(f"source {source_id} not found for this owner")
+    return source
+
+
+def cmd_ingest_card(args) -> int:
+    ctx = _context(args.user)
+    source = ingest_card(ctx, args.card_id)
+    print(f"source {source.id}")
+    print(f"  title: {source.title}")
+    print(f"  {len(source.text)} characters of Markdown from card {args.card_id}")
+    print(f"\nNext: uv run python -m pipeline run {source.id}")
+    return 0
+
+
+def cmd_ingest_text(args) -> int:
+    ctx = _context(args.user)
+    text = Path(args.file).read_text(encoding="utf-8")
+    source = ingest_text(ctx, args.title, text)
+    print(f"source {source.id} — {len(source.text)} characters")
+    print(f"\nNext: uv run python -m pipeline run {source.id}")
+    return 0
+
+
+def cmd_run(args) -> int:
+    ctx = _context(args.user)
+    source = _source_or_die(ctx, args.source_id)
+    print(f"provider: {ctx.llm.name}   source: {source.title}\n")
+
+    run = run_source(ctx, source)
+
+    if run.done:
+        print(f"ran: {', '.join(sorted(set(run.done)))}")
+    if run.skipped:
+        print(f"nothing to do: {', '.join(sorted(set(run.skipped)))}")
+    for error in run.errors:
+        print(f"FAILED  {error}")
+
+    if run.pending:
+        print(f"\nwaiting for {len(run.pending)} answer(s):")
+        for path in run.pending:
+            print(f"  {path}")
+        print("\nAnswer each file as described in it, then run the same command again.")
+        return 2
+    if run.errors:
+        return 1
+    print("\nNothing is waiting: this source is fully processed.")
+    print(f"See it: uv run python -m pipeline show {source.id}")
+    return 0
+
+
+def cmd_pending(args) -> int:
+    load_dotenv()
+    settings = Settings.from_env()
+    if settings.llm_provider != "handoff":
+        print(f"LLM_PROVIDER is {settings.llm_provider!r}; only 'handoff' has a queue.")
+        return 0
+    provider = HandoffProvider(settings.llm_handoff_dir)
+    waiting = provider.pending()
+    if not waiting:
+        print("nothing waiting")
+        return 0
+    print(f"{len(waiting)} waiting:")
+    for path in waiting:
+        print(f"  {path}")
+    return 0
+
+
+def cmd_show(args) -> int:
+    ctx = _context(args.user)
+    source = _source_or_die(ctx, args.source_id)
+    from sqlmodel import Session, select
+
+    print(f"# {source.title}\n")
+    topics = [t for t in ctx.topics.list(ctx.user_id) if t.source_id == source.id]
+    if not topics:
+        print("no topics yet — run the pipeline first")
+        return 0
+
+    for topic in topics:
+        parents = ctx.graph.parents(ctx.user_id, topic.id)
+        parent_titles = [ctx.topics.get(ctx.user_id, p).title for p in parents]
+        print(f"## {topic.title}")
+        print(f"   scope: {topic.scope}")
+        if parent_titles:
+            print(f"   part of: {', '.join(parent_titles)}")
+
+        facts = ctx.facts.list_for_topic(ctx.user_id, topic.id)
+        core = [f for f in facts if f.importance == "core"]
+        passages = ctx.passages.list_for_topic(ctx.user_id, topic.id)
+        atoms = [c for c in ctx.cards.for_topic(ctx.user_id, topic.id, kind="atomic")]
+        live = [c for c in atoms if not c.archived]
+        print(f"   {len(passages)} passages · {len(facts)} facts "
+              f"({len(core)} core) · {len(live)} atomic cards"
+              f"{f' (+{len(atoms) - len(live)} archived)' if len(atoms) > len(live) else ''}")
+
+        if args.verbose:
+            for passage in passages:
+                heading = (passage.source_span or {}).get("heading", "")
+                print(f"\n   ### {heading or '(no heading)'}")
+                for fact in ctx.facts.list_for_passage(ctx.user_id, passage.id):
+                    print(f"     [{fact.importance}] {fact.statement}")
+            for card in live:
+                print(f"\n   Q: {doc_to_markdown(card.question).strip()}")
+                print(f"   A: {doc_to_markdown(card.answer).strip()}")
+
+        for card in ctx.cards.for_topic(ctx.user_id, topic.id, kind="synthesis"):
+            print(f"\n   SYNTHESIS: {doc_to_markdown(card.question).strip()}")
+            with Session(ctx.engine) as session:
+                points = session.exec(
+                    select(CardPoint).where(CardPoint.card_id == card.id)
+                    .order_by(CardPoint.position)
+                ).all()
+            for point in points:
+                print(f"     □ {point.label}")
+            if args.verbose:
+                print("\n   Model answer:")
+                for line in doc_to_markdown(card.answer).splitlines():
+                    print(f"     {line}")
+        print()
+    return 0
+
+
+def cmd_cost(args) -> int:
+    ctx = _context(args.user)
+    rows = ctx.llm.cost_report()
+    summary = ctx.jobs.summary(ctx.user_id)
+
+    print("steps recorded in `jobs`:")
+    for kind in sorted(summary):
+        states = " · ".join(f"{s}={n}" for s, n in sorted(summary[kind].items()))
+        print(f"  {kind:<10} {states}")
+
+    if not rows:
+        print("\nNo LLM calls in this process — cost is reported per run, not stored.")
+        print("It is the `run` command's own process that holds the numbers.")
+        return 0
+
+    estimated = any(row.get("estimated") for row in rows)
+    money_key = "projected_usd" if estimated else "usd"
+    total_in = sum(row.get("input_tokens") or 0 for row in rows)
+    total_out = sum(row.get("output_tokens") or 0 for row in rows)
+    total_usd = sum(row.get(money_key) or 0.0 for row in rows)
+
+    print(f"\n{len(rows)} call(s): {total_in} in / {total_out} out tokens")
+    print(f"{'projected' if estimated else 'actual'} cost: ${total_usd:.4f}")
+    if estimated:
+        print("(estimated from text length and priced as the Claude tier — "
+              "an order of magnitude, not a bill)")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="python -m pipeline", description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--user", help="owner id; defaults to PIPELINE_USER_ID")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    one = sub.add_parser("ingest-card", help="turn an existing card into a source")
+    one.add_argument("card_id")
+    one.set_defaults(func=cmd_ingest_card)
+
+    two = sub.add_parser("ingest-text", help="turn a text file into a source")
+    two.add_argument("file")
+    two.add_argument("--title", required=True)
+    two.set_defaults(func=cmd_ingest_text)
+
+    three = sub.add_parser("run", help="steps 2–8; safe to repeat")
+    three.add_argument("source_id")
+    three.set_defaults(func=cmd_run)
+
+    four = sub.add_parser("pending", help="list unanswered handoff requests")
+    four.set_defaults(func=cmd_pending)
+
+    five = sub.add_parser("show", help="what the run produced")
+    five.add_argument("source_id")
+    five.add_argument("-v", "--verbose", action="store_true",
+                      help="print every fact, card and the synthesis answer")
+    five.set_defaults(func=cmd_show)
+
+    six = sub.add_parser("cost", help="steps recorded, tokens and money")
+    six.set_defaults(func=cmd_cost)
+
+    args = parser.parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
