@@ -66,6 +66,22 @@ class Card(SQLModel, table=True):
     created_at: float = Field(default=0.0, index=True)
     updated_at: float = Field(default=0.0, index=True)
 
+    # --- rework (see docs/REWORK.md) -------------------------------------------------
+    # What the card *is*. Everything written before the rework is 'legacy' until the
+    # pipeline turns it into a topic's synthesis card, so the default is deliberate.
+    kind: str = Field(default="legacy", index=True)
+    # 'atomic' | 'synthesis' | 'bridge' | 'toc' | 'legacy'
+    # Exactly one of these is set, depending on kind: a synthesis/toc card belongs to a
+    # topic, an atomic card to a fact, a bridge card to the edge it was built from.
+    topic_id: str | None = Field(default=None, index=True)
+    fact_id: str | None = Field(default=None, index=True)
+    edge_id: str | None = Field(default=None, index=True)
+    # Derived cards appear only once their prerequisite is learnt; null = available.
+    unlocked_at: float | None = Field(default=None, index=True)
+    # Superseded cards are archived, never deleted: their review history is training
+    # data for the FSRS optimiser.
+    archived: bool = Field(default=False, index=True)
+
 
 class ReadingItem(SQLModel, table=True):
     """Incremental-reading tree: documents (roots) and their nested extracts.
@@ -128,6 +144,10 @@ class Review(SQLModel, table=True):
     question_id: str = Field(index=True)
     rating: int
     reviewed_at: float
+    # Where the grade came from. The weight optimiser must be able to drop grades the
+    # owner did not give directly: a rating derived from a synthesis checklist, or from
+    # the probe shown after a structural miss, is not an independent recall event.
+    source: str = Field(default="direct", index=True)  # direct|from_synthesis|from_probe
 
 
 class FsrsParams(SQLModel, table=True):
@@ -139,6 +159,12 @@ class FsrsParams(SQLModel, table=True):
     desired_retention: float
     review_count: int
     trained_at: float
+
+
+# The knowledge layer's tables live in ``gitbook/knowledge.py``; importing it here
+# registers them with the same ``SQLModel.metadata`` that Alembic diffs against, so
+# nothing has to remember to import that module separately.
+from gitbook import knowledge as knowledge  # noqa: E402,F401  (side effect: registration)
 
 
 def normalise_dsn(database_url: str) -> str:

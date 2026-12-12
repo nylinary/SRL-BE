@@ -1,10 +1,18 @@
 # Data Model
 
-PostgreSQL via SQLModel. Tables are created by `SQLModel.metadata.create_all`; additive
-column changes are applied by `run_migrations` (see below). All content/scheduling tables
-carry `user_id` and every query is scoped to it.
+PostgreSQL via SQLModel. The schema is owned by **Alembic** (see
+[Migrations](#migrations--alembic)) — nothing is created at boot. All content, scheduling
+and knowledge tables carry `user_id` and every query is scoped to it.
 
-## Tables (`gitbook/models.py`)
+Two layers:
+
+- **the study layer** (`gitbook/models.py`) — users, cards, reading, FSRS state. This is
+  what shipped before the rework.
+- **the knowledge layer** (`gitbook/knowledge.py`) — sources, topics and their graph,
+  passages, facts, checklist points, jobs. Added by the rework; the *why* of each table
+  is in `docs/REWORK.md`.
+
+## Study layer (`gitbook/models.py`)
 
 ### `users`
 | Column | Type | Notes |
@@ -28,6 +36,21 @@ The authored content. `question`/`answer` are **ProseMirror/TipTap JSON** docume
 `theme` (indexed), `subtheme`, `tags` (JSONB), `position`, `created_at` (indexed),
 `updated_at` (indexed), `source_extract_id` (indexed, nullable) — the
 `reading_items` extract a card was made from, or `NULL` if authored directly.
+
+Rework columns, all indexed:
+
+| Column | Notes |
+|--------|-------|
+| `kind` | `atomic` \| `synthesis` \| `bridge` \| `toc` \| `legacy`. Default **`legacy`**: every card written before the rework is legacy until the pipeline rebuilds it |
+| `topic_id` | set on `synthesis`/`toc` cards — the topic the card covers |
+| `fact_id` | set on `atomic` cards — the single fact the card asks about |
+| `edge_id` | set on `bridge` cards — the `topic_edges` link the card was built from |
+| `unlocked_at` | epoch, nullable. A derived card appears only once its prerequisite is learnt; `NULL` = available now |
+| `archived` | superseded cards are archived, never deleted — their review history is training data for the optimizer |
+
+Exactly one of `topic_id`/`fact_id`/`edge_id` is set, depending on `kind`. These are plain
+indexed columns, not foreign keys, so that rebuilding the knowledge layer cannot cascade
+into a card the owner has history on.
 
 ### `reading_items`
 Incremental-reading library: a per-user self-referential tree of documents and extracts
@@ -53,11 +76,80 @@ One row per card = its FSRS scheduling state. `question_id` (PK) = the card id.
 
 ### `reviews`
 Append-only grade log: `id` (PK), **`user_id`**, `question_id`, `rating` (1–4),
-`reviewed_at`. Feeds stats and the optimizer.
+`reviewed_at`, `source` (indexed, default `direct`). Feeds stats and the optimizer.
+
+`source` is `direct` | `from_synthesis` | `from_probe`. The optimizer must be able to drop
+grades the owner did not give directly: a rating derived from a synthesis checklist, or
+from the probe shown after a structural miss, is not an independent recall event. All
+pre-rework grades are `direct`, which is true — every one of them was given by hand.
 
 ### `fsrs_params`
 Trained weight sets, newest-per-user wins: `id` (PK), **`user_id`**, `weights` (JSONB, 21
 floats), `desired_retention`, `review_count`, `trained_at`.
+
+## Knowledge layer (`gitbook/knowledge.py`)
+
+The pipeline's output chain is `sources` → `topics` → `passages` → `facts`. FSRS schedules
+cards, but what a card is *about* is a **fact**, and a fact can belong to several topics —
+which is how overlap between topics is recorded rather than guessed.
+
+| Table | Columns | Meaning |
+|---|---|---|
+| `sources` | `id` (PK), **`user_id`**, `kind` (`upload`/`text`/`pdf`/`legacy_card`), `title`, `text` (`TEXT`), `meta` (JSONB), `created_at` | the raw material a topic tree was built from |
+| `topics` | `id` (PK), **`user_id`**, `title` (indexed), `scope` (`TEXT`), `language`, `embedding` (`vector(384)`), `depth_status` (`open`/`saturated`/`leaf`), `visibility`, `source_id`, `position`, `created_at`, `updated_at` | a node of the topic graph |
+| `topic_edges` | `id` (PK), **`user_id`**, `from_topic_id`, `to_topic_id`, `kind` (`part_of`/`related`/`prerequisite`), `weight` (`REAL`, indexed), `signals` (JSONB), `created_at` | a weighted link; `(from, to, kind)` is unique (`uq_topic_edges_pair`) |
+| `passages` | `id` (PK), **`user_id`**, `topic_id`, `position`, `text` (`TEXT`), `source_id`, `source_span` (JSONB), `created_at` | a meaningful chunk of a topic's text — what facts are extracted from |
+| `facts` | `id` (PK), **`user_id`**, `statement` (`TEXT`), `passage_id`, `embedding` (`vector(384)`), `importance` (`core`/`detail`), `created_at` | one atomic statement — the unit of memory |
+| `fact_topics` | `fact_id`, `topic_id` (composite PK) | a fact's membership in a topic; the same fact in two topics *is* the overlap |
+| `card_points` | `id` (PK), `card_id`, `fact_id`, `label` (`TEXT`), `position`, `miss_streak`, `last_outcome` | one line of a synthesis card's checklist, bound to the fact it stands for |
+| `point_events` | `id` (PK), **`user_id`**, `card_id`, `point_id`, `outcome` (`good`/`weak`/`no_answer`/`no_structure`), `probe_passed`, `created_at` | append-only log of checklist grades — the evidence behind every derived card |
+| `jobs` | `id` (PK), **`user_id`**, `kind`, `payload` (JSONB), `status`, `attempts`, `error`, `created_at`, `started_at`, `finished_at` | one step of the AI pipeline, so a run survives a restart and can be costed |
+
+**`scope`** (1–2 sentences: what belongs to the topic and what does not) is what keeps the
+AI's later splits from drifting. **`importance`** separates what must be known (`core`)
+from what fills a topic in (`detail`), so a long tail of details cannot drag a topic's
+progress down. **`probe_passed`** records what happened after a structural miss, when the
+atom's own question is shown — that is what separates a structural gap from a knowledge gap.
+
+### Foreign keys: belonging vs provenance
+
+Unlike the study layer, these references are real foreign keys, and whether one cascades
+is a deliberate choice:
+
+- **`ON DELETE CASCADE`** where a row is meaningless without its parent: `passages.topic_id`,
+  both columns of `fact_topics`, both endpoints of `topic_edges`, `card_points.card_id`,
+  `card_points.fact_id`.
+- **`ON DELETE SET NULL`** where the reference only records *where something came from*:
+  `facts.passage_id`, `topics.source_id`, `passages.source_id`. Deleting an upload, or
+  re-chunking a topic into new passages, must not delete the knowledge extracted from it —
+  a fact already shared with another topic would vanish with it.
+
+`point_events` deliberately has **no** foreign key to the card: the log is the evidence,
+and it outlives the card it was gathered on.
+
+### Embeddings
+
+`topics.embedding` and `facts.embedding` are pgvector columns of **384** dimensions, with
+HNSW indexes (`ix_topics_embedding_hnsw`, `ix_facts_embedding_hnsw`) using
+`vector_cosine_ops`. The dimension is part of the schema: switching to an embedding model
+of a different width needs a migration, not a setting. See `docs/ai.md`.
+
+### Repositories (`gitbook/knowledge_store.py`)
+
+Same shape as `CardRepository`: the engine is held, a short-lived `Session` is opened per
+call, and `user_id` comes first so a query cannot reach across owners.
+
+| Repository | Beyond CRUD |
+|---|---|
+| `SourceRepository` | — |
+| `TopicRepository` | `find_similar` (cosine nearest neighbours), `by_title`, `reuse_or_create` — title first, then embedding distance above `SIMILARITY_REUSE` (0.92) |
+| `PassageRepository` | `bulk_create` (one commit for a topic's chunks, order preserved) |
+| `FactRepository` | `find_similar`, `reuse_or_create` (a reused fact *gains* the new topic — that is how an overlap gets recorded), `attach_topics` (idempotent), `count_for_topic(importance=…)` |
+| `GraphRepository` | `upsert_edge` (idempotent: recomputing the graph updates the weight in place), `parents`/`children`, `descendants` (breadth-first **with a visited set** — `part_of` is author-supplied and may be cyclic), `shared_fact_counts` |
+
+`SIMILARITY_REUSE` is deliberately high: a false merge silently loses knowledge, a false
+split only costs a duplicate card the owner can merge. It is tuned by measurement in
+stage 2 of the rework.
 
 ## Per-user scoping
 
@@ -68,6 +160,9 @@ floats), `desired_retention`, `review_count`, `trained_at`.
   are built from *that user's* latest `fsrs_params` and cached per user; `save_weights`
   invalidates the cache so new weights apply with no restart.
 - `gitbook/optimizer.py::OptimizerService` — `status(user_id)` / `run(user_id)`.
+- `gitbook/knowledge_store.py` — every repository method takes `user_id` first; reads,
+  similarity searches and deletes all filter by it, and `tests/test_knowledge.py` proves
+  another owner's rows are invisible rather than merely unlisted.
 
 A user therefore never sees another user's cards, schedule, history, or weights.
 
@@ -92,6 +187,8 @@ uv run alembic current -v                       # where is this database?
 |---|---|
 | `b27a05841501` | **baseline** — the schema as deployed before the rework, so a fresh database can be built from migrations alone |
 | `03ad3972cb8c` | `CREATE EXTENSION IF NOT EXISTS vector` (pgvector, for topic/fact embeddings) |
+| `bc895e25f524` | adds `ix_cards_source_extract_id`, which the old hand-written migration list never created — found by `alembic check` against a copy of prod |
+| `80606cda3394` | the **knowledge layer**: the nine tables above, the new columns on `cards`/`reviews`, and the HNSW indexes |
 
 **Databases that predate Alembic are stamped, not upgraded.** Prod and dev already carried
 the baseline schema, so they were marked as being at it:
@@ -109,6 +206,15 @@ gone; its end state is exactly what the baseline revision creates.
 > **Adding a column?** Add the field to the model, then
 > `uv run alembic revision --autogenerate -m "…"`, read the generated file (autogenerate
 > is a draft, not an oracle), and commit it with the model change.
+
+Two things autogenerate gets wrong here, both already hit once:
+
+- a `NOT NULL` column added to `cards` or `reviews` needs a **`server_default`**, or the
+  migration fails on the rows already there;
+- it renders the `vector` type but not its import, and knows nothing about HNSW
+  parameters or operator classes — those indexes are written by hand and declared on the
+  model too, so `alembic check` stays quiet. `migrations/script.py.mako` carries the
+  `pgvector` and `sqlmodel` imports for every new revision.
 
 ## Orphan rows & claiming
 

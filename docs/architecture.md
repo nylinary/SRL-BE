@@ -32,13 +32,15 @@ backend/
 ├── gitbook/               # legacy package name; now the app core
 │   ├── config.py          # Settings.from_env() — all configuration
 │   ├── models.py          # SQLModel tables + engine factory (creates nothing)
+│   ├── knowledge.py       # the knowledge layer's tables: topics, graph, facts, points
+│   ├── knowledge_store.py # repositories over them: reuse by similarity, graph walks
 │   ├── migrate.py         # running Alembic in-process (tests, scripts)
 │   ├── store.py           # ReviewStore: per-user FSRS state + scheduler cache
 │   ├── optimizer.py       # OptimizerService: per-user weight training
 │   ├── render.py          # GitBook markdown → HTML (used only by /asset-era content)
 │   └── source.py          # GitLab asset proxy (backs /asset)
-└── tests/                 # test_ai, test_auth, test_content, test_parser,
-                        # test_reading, test_store
+└── tests/                 # test_ai, test_auth, test_content, test_knowledge,
+                        # test_parser, test_reading, test_store
 ```
 
 > The `gitbook/` package keeps its name for git history; it is the application core, not

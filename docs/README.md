@@ -15,7 +15,7 @@ schedule, review history, and trained FSRS weights.
 | [ai.md](ai.md) | The AI layer: typed Claude calls, role→model map, embeddings |
 | [architecture.md](architecture.md) | Components, request flow, tech stack, module map |
 | [authentication.md](authentication.md) | Social + email/password login, JWT, admin, provider setup |
-| [data-model.md](data-model.md) | Tables, per-user scoping, migrations, orphan claiming |
+| [data-model.md](data-model.md) | Tables (study + knowledge layers), per-user scoping, migrations, orphan claiming |
 | [api-reference.md](api-reference.md) | Every endpoint, auth requirements, payloads |
 | [reading.md](reading.md) | Incremental reading: document/extract tree, upload, card minting |
 | [spaced-repetition.md](spaced-repetition.md) | FSRS scheduling and the per-user optimizer |

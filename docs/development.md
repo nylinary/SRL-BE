@@ -40,22 +40,29 @@ uv run python tests/test_auth.py        # JWT + OAuth URL building (no DB)
 uv run python tests/test_content.py     # ProseMirror render / html_to_doc (no DB)
 uv run python tests/test_parser.py      # GitBook markdown parser (no DB)
 
-# Store + per-user isolation (needs Postgres; targets a *_test DB, else SKIPs):
+# Need Postgres; each targets a *_test DB, else SKIPs:
 TEST_DATABASE_URL=postgresql://postgres@localhost:5432/qt_test \
-  uv run python tests/test_store.py
+  uv run python tests/test_store.py        # FSRS scheduling + per-user isolation
+TEST_DATABASE_URL=postgresql://postgres@localhost:5432/qt_test \
+  uv run python tests/test_reading.py      # incremental-reading tree
+TEST_DATABASE_URL=postgresql://postgres@localhost:5432/qt_test \
+  uv run python tests/test_knowledge.py    # topics, facts, graph walks, cascades
 ```
 
-`tests/test_store.py` and `tests/test_reading.py` drop and rebuild the whole `public`
-schema **from the migrations** (so the suites exercise the migration path), and refuse to
-run against a database whose name doesn't contain `test`.
+The three Postgres suites drop and rebuild the whole `public` schema **from the
+migrations** (so the suites exercise the migration path), and refuse to run against a
+database whose name doesn't contain `test`. Run them one at a time: each resets the
+schema on import.
 
 ## Common tasks
 
 - **Add an endpoint** → `main.py`; add a Bearer dep (`get_current_user`) unless it's truly
   public; update [api-reference.md](api-reference.md).
-- **Add a table column** → the model in `gitbook/models.py`, then
-  `uv run alembic revision --autogenerate -m "…"` and read the generated revision before
-  committing it; update [data-model.md](data-model.md).
+- **Add a table column** → the model in `gitbook/models.py` (or `gitbook/knowledge.py`
+  for the knowledge layer), then `uv run alembic revision --autogenerate -m "…"` and read
+  the generated revision before committing it — a `NOT NULL` column on a table that
+  already holds rows needs a `server_default`, and `vector`/HNSW details autogenerate
+  cannot see. Verify with `uv run alembic check`; update [data-model.md](data-model.md).
 - **Add an OAuth provider** → extend `auth/oauth.py` (`SUPPORTED`, `authorize_url`, an
   `_exchange` branch) and `OAUTH_PROVIDERS` in `gitbook/config.py`; update
   [authentication.md](authentication.md).
