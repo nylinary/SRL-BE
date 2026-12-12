@@ -135,13 +135,18 @@ ANSWERS = {
 }
 
 
+PENDING = object()   # a queue slot that defers instead of answering
+
+
 class StubProvider:
     """Canned answers per role, with the three knobs the tests need.
 
     ``withhold`` makes a role behave as "written out, not answered yet" — how the
     handoff provider behaves. ``overrides`` replaces a role's answer for the whole run.
     ``queues`` gives a different answer to each successive call of a role, which is the
-    only way to make two passages yield different facts.
+    only way to make two passages yield different facts; the sentinel ``PENDING`` in a
+    queue makes that one call defer while its siblings answer, which is how a run looks
+    when one passage of a topic is still waiting.
     """
 
     name = "stub"
@@ -167,6 +172,8 @@ class StubProvider:
         queue = self.queues.get(role)
         if queue:
             payload = queue.pop(0)
+            if payload is PENDING:
+                raise AnswerPending(Path(f"/tmp/stub-{role}-pending.md"), role)
         else:
             payload = self.overrides.get(role, ANSWERS[role])
         self.usage.append({"role": role, "model": self.model_for(role),
@@ -460,6 +467,56 @@ check("and the second wording was not written again",
 twin_fact = next(f for f in kept if f.statement == TWIN_A)
 check("the surviving fact carries a card",
       len(ctx.cards.for_facts(USER, [twin_fact.id])) >= 1)
+
+print("a topic whose passage is still waiting gets no synthesis card")
+# Found by the second run of card 1: the topic loop asked for the synthesis card as soon
+# as the topic had **any** core fact, so a topic whose second passage was still waiting
+# for an answer got its checklist built from half its facts — and ``write_synthesis``
+# returns early for good once the card exists, so those points would never arrive.
+HALF_A = "Параметр декоратора передаётся через верхний уровень вложенности"
+HALF_B = "Декоратор с параметрами разворачивается в два вызова подряд"
+half = StubProvider(
+    overrides={"plan": {"language": "ru",
+                        "topics": [{"title": "Декоратор с параметрами",
+                                    "scope": "Аргументы самого декоратора.",
+                                    "expected_facts": 2, "parent": None}],
+                        "dropped": ""}},
+    queues={"facts": [{"facts": [{"statement": HALF_A, "importance": "core"}]},
+                      PENDING]},
+)
+ctx = make_context(half, AngleEmbedder({HALF_A: 0.0, HALF_B: 90.0}, plane=3))
+half_source = ingest_text(ctx, "Декоратор с параметрами", MATERIAL)
+run = run_source(ctx, half_source)
+params = next(t for t in ctx.topics.list(USER) if t.title == "Декоратор с параметрами")
+check("the run is waiting for the second passage", run.waiting == 1, str(run.pending))
+check("the synthesis card was not asked for",
+      "synthesis" not in half.calls, str(half.calls))
+check("and it is reported as skipped, not done",
+      "synthesis" in run.skipped and "synthesis" not in run.done, str(run.skipped))
+check("so the topic has no synthesis card yet",
+      ctx.cards.for_topic(USER, params.id, kind="synthesis") == [])
+
+print("and gets one, complete, once that passage answers")
+rest = StubProvider(
+    queues={"facts": [{"facts": [{"statement": HALF_B, "importance": "core"}]}]},
+    overrides={"synthesis": {
+        "question": "Расскажи, как декоратору передают аргументы",
+        "answer": "## Вложенность\nЛишний уровень.",
+        "points": [{"fact_index": 0, "label": "лишний уровень вложенности"},
+                   {"fact_index": 1, "label": "во что разворачивается"}],
+    }},
+)
+ctx = make_context(rest, AngleEmbedder({HALF_A: 0.0, HALF_B: 90.0}, plane=3))
+run = run_source(ctx, half_source)
+check("nothing is waiting now", run.waiting == 0, str(run.pending))
+synthesis = ctx.cards.for_topic(USER, params.id, kind="synthesis")
+check("the synthesis card exists now", len(synthesis) == 1, str(len(synthesis)))
+with Session(engine) as session:
+    labels = [point.label for point in session.exec(
+        select(CardPoint).where(CardPoint.card_id == synthesis[0].id)
+        .order_by(CardPoint.position)).all()]
+check("its checklist covers both passages, not just the first",
+      len(labels) == 2, str(labels))
 
 print("the critic archives what it cannot fix")
 unfixable = StubProvider(

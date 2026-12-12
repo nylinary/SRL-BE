@@ -48,8 +48,15 @@ real run, each re-asking an expensive step on every pass.
 **A stop is not a failure.** Under the handoff provider a step raises `AnswerPending`;
 the run catches that per item and continues with its siblings, so one pass produces every
 request that is currently answerable. A handoff run therefore takes as many rounds as the
-pipeline is deep, not as wide as it is — six rounds for the measured run, whatever the
-number of passages.
+pipeline is deep, not as wide as it is — six rounds for the first measured run, whatever
+the number of passages.
+
+With one exception: step 7 waits for **all** of its topic's passages, not just for a
+core fact to exist. A checklist is built in one shot and `write_synthesis` returns early
+for good once the card is there, so a synthesis card written while a passage was still
+unanswered would be short of points permanently, with nothing to say so. The re-run of
+card 1 hit exactly that on two topics of five (REWORK.md § 11d). On a real API a pass
+resolves everything at once and the case never arises.
 
 ## Deduplication is two-tier
 

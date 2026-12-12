@@ -629,10 +629,12 @@ def run_source(ctx: Context, source) -> Run:
         if passages is None:
             continue
 
+        waiting_on_a_passage = False
         for passage in passages:
             facts = run.step("facts", {"passage_id": passage.id},
                              lambda t=topic, p=passage: extract_facts(ctx, t, p))
             if facts is None:
+                waiting_on_a_passage = True
                 continue
             cards = run.step("cards", {"passage_id": passage.id},
                              lambda t=topic, p=passage, f=facts:
@@ -651,9 +653,16 @@ def run_source(ctx: Context, source) -> Run:
 
         # Only once the topic has core facts: otherwise the step would do nothing and
         # still be logged as done, which makes the run log lie about what happened.
+        #
+        # And only once **every** passage of the topic has its facts. The checklist is
+        # built from the topic's core facts in one shot, and ``write_synthesis`` returns
+        # early for good once the card exists — so a card written while a passage was
+        # still waiting for an answer would be missing those points permanently, with
+        # nothing to say so. That is invisible on a real API, where a pass resolves
+        # everything at once, and certain under the handoff provider.
         has_core = any(f.importance == "core"
                        for f in ctx.facts.list_for_topic(ctx.user_id, topic.id))
-        if has_core:
+        if has_core and not waiting_on_a_passage:
             run.step("synthesis", {"topic_id": topic.id},
                      lambda t=topic: write_synthesis(ctx, t))
         else:
