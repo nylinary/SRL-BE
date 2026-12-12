@@ -41,7 +41,7 @@ Rework columns, all indexed:
 
 | Column | Notes |
 |--------|-------|
-| `kind` | `atomic` \| `synthesis` \| `bridge` \| `toc` \| `legacy`. Default **`legacy`**: every card written before the rework is legacy. A legacy card is *material*, not a card to study — the pipeline reads its text into `sources` and the card is archived, keeping nothing of its review history (REWORK.md Р28). A synthesis card belongs to a **topic**, never to the legacy card the topic came from: one legacy card commonly becomes several topics |
+| `kind` | `atomic` \| `list` \| `synthesis` \| `bridge` \| `toc` \| `legacy`. A `list` card (Р27) asks for a list of detail facts at once; its items are `card_points` rows bound to those facts, it has no `fact_id`. Default **`legacy`**: every card written before the rework is legacy. A legacy card is *material*, not a card to study — the pipeline reads its text into `sources` and the card is archived, keeping nothing of its review history (REWORK.md Р28). A synthesis card belongs to a **topic**, never to the legacy card the topic came from: one legacy card commonly becomes several topics |
 | `topic_id` | set on `synthesis`/`toc` cards — the topic the card covers |
 | `fact_id` | set on `atomic` cards — the single fact the card asks about |
 | `edge_id` | set on `bridge` cards — the `topic_edges` link the card was built from |
@@ -101,7 +101,7 @@ which is how overlap between topics is recorded rather than guessed.
 | `passages` | `id` (PK), **`user_id`**, `topic_id`, `position`, `text` (`TEXT`), `source_id`, `source_span` (JSONB), `created_at` | a meaningful chunk of a topic's text — what facts are extracted from |
 | `facts` | `id` (PK), **`user_id`**, `statement` (`TEXT`), `passage_id`, `embedding` (`vector(384)`), `importance` (`core`/`detail`), `created_at` | one atomic statement — the unit of memory |
 | `fact_topics` | `fact_id`, `topic_id` (composite PK) | a fact's membership in a topic; the same fact in two topics *is* the overlap |
-| `card_points` | `id` (PK), `card_id`, `fact_id`, `label` (`TEXT`), `position`, `miss_streak`, `last_outcome` | one line of a synthesis card's checklist, bound to the fact it stands for |
+| `card_points` | `id` (PK), `card_id`, `fact_id`, `label` (`TEXT`), `position`, `miss_streak`, `last_outcome` | one line bound to a fact: a point of a synthesis card's checklist, or an item of a `list` card (the streak fields are unused there) |
 | `point_events` | `id` (PK), **`user_id`**, `card_id`, `point_id`, `outcome` (`good`/`weak`/`no_answer`/`no_structure`), `probe_passed`, `created_at` | append-only log of checklist grades — the evidence behind every derived card |
 | `jobs` | `id` (PK), **`user_id`**, `kind`, `payload` (JSONB), `status`, `attempts`, `error`, `created_at`, `started_at`, `finished_at` | two kinds of row: a **step** of the pipeline (`plan`, `split`, `facts` …) — the run log the steps consult to resume — and a **run** (`kind='run'`, `payload.source_id`): the queue the jobs worker claims. See [pipeline.md](pipeline.md#running-it-from-the-api) |
 

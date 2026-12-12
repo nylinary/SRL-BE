@@ -188,6 +188,36 @@ your checklist, point by point. So:
 {LANGUAGE_RULE}"""
 
 
+def lists(title: str) -> str:
+    """Step 7b (Р27) — homogeneous detail facts nobody carded, as enumeration cards."""
+    return f"""The numbered facts below belong to the topic "{title}". Each is a detail that
+got no flashcard of its own, on purpose: several of them are **items of one list** —
+"X copies attribute A", "X copies attribute B", … — and a card per item would ask the
+same question five times with a different answer each time.
+
+Find such lists and write ONE card per list:
+
+- a list is two or more facts that answer the same question together ("what does X
+  copy?", "which methods must Y define?"). Items of one list differ only in the item;
+- `question` asks for the whole list and says how many items there are ("Name the 4
+  attributes functools.wraps copies onto the wrapper"), without naming any of them;
+- `answer` lists the items, one per line, nothing else;
+- `item_labels` gives each fact's item as it appears in the answer, in the order of
+  `fact_indexes`;
+- a fact that is not an item of any list is left out. Do not force a list: a list of
+  unrelated details is not something a person remembers as a list. Returning no cards
+  at all is a valid answer;
+- **the question must stay true.** Often the full list is longer: some of its items
+  are facts that already have their own cards (listed under "Facts that already have
+  cards"). Then say so in the question instead of pretending the list is complete —
+  "Besides `__name__` and `__doc__`, which 3 attributes does wraps copy?" — and never
+  put those items in the answer.
+
+Only the numbered facts are items; the rest below them is context.
+
+{LANGUAGE_RULE}"""
+
+
 def dedupe(title: str) -> str:
     """Step 8b (Р23) — duplicates the per-passage critic cannot see."""
     return f"""Below are ALL the atomic flashcards made from one piece of material

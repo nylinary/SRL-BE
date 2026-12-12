@@ -133,6 +133,25 @@ class CriticReport(BaseModel):
     verdicts: list[Verdict]
 
 
+class ListCardDraft(BaseModel):
+    fact_indexes: list[int] = Field(
+        description="0-based indexes of the facts that are the items of one list — "
+                    "at least two")
+    question: str = Field(
+        description="Markdown. Asks for the whole list and says how many items it has")
+    answer: str = Field(description="Markdown. The items as a list, one per fact")
+    item_labels: list[str] = Field(
+        description="One short label per fact in fact_indexes, same order: the item "
+                    "as it appears in the answer")
+
+
+class ListCards(BaseModel):
+    """Step 7b (Р27) — uncarded detail facts that are items of one list, as one card
+    per list. Facts that are not part of any list are simply left out."""
+
+    cards: list[ListCardDraft] = Field(default_factory=list)
+
+
 class DuplicateGroup(BaseModel):
     card_indexes: list[int] = Field(
         description="0-based indexes of two or more cards that test the same knowledge")

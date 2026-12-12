@@ -92,7 +92,7 @@ class Card(SQLModel, table=True):
     # What the card *is*. Everything written before the rework is 'legacy' until the
     # pipeline turns it into a topic's synthesis card, so the default is deliberate.
     kind: str = Field(default="legacy", index=True)
-    # 'atomic' | 'synthesis' | 'bridge' | 'toc' | 'legacy'
+    # 'atomic' | 'list' | 'synthesis' | 'bridge' | 'toc' | 'legacy'
     # Exactly one of these is set, depending on kind: a synthesis/toc card belongs to a
     # topic, an atomic card to a fact, a bridge card to the edge it was built from.
     topic_id: str | None = Field(default=None, sa_column=_ref("topics.id", nullable=True))

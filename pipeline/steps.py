@@ -48,6 +48,7 @@ from .schemas import (
     CriticReport,
     CardSet,
     DuplicateReport,
+    ListCards,
     FactList,
     PassageSplit,
     SameThing,
@@ -598,6 +599,78 @@ def criticise(ctx: Context, topic: Topic, passage: Passage,
     return counts
 
 
+# ----------------------------------------------------------- step 7b: lists (Р27)
+
+
+def write_list_cards(ctx: Context, topic: Topic) -> list[Card]:
+    """Step 7b — detail facts that are items of one list become one enumeration card.
+
+    Step 6 may decline to card a fact, and does so on purpose for list items: "what does
+    ``wraps`` do with ``__qualname__``?" has the same answer as four neighbours, so it is
+    not an atom (REWORK.md Р27). Those facts used to fall through every crack — no atom,
+    not a checklist point (those are core facts). Here the topic's uncarded detail facts
+    are shown together and each list among them becomes one card, ``kind='list'``.
+
+    The items are recorded as ``card_points`` of the list card, one per fact — the same
+    "a line bound to a fact" a checklist point is — so the topic page can say which
+    facts a list card teaches. The card itself is graded 1–4 like an atom.
+
+    Only facts with **no card at all** are candidates: a fact whose atom the critic
+    archived was carded and judged, and it is not a list item for that.
+    """
+    if ctx.cards.for_topic(ctx.user_id, topic.id, kind="list"):
+        return []
+    detail = [f for f in ctx.facts.list_for_topic(ctx.user_id, topic.id)
+              if f.importance == "detail"]
+    carded = {c.fact_id for c in ctx.cards.for_facts(ctx.user_id, [f.id for f in detail])}
+    loose = [f for f in detail if f.id not in carded]
+    if len(loose) < 2:
+        return []
+
+    passages = ctx.passages.list_for_topic(ctx.user_id, topic.id)
+    context = "\n\n".join(p.text for p in passages)
+    # The rest of the topic's facts that have cards: a list is often a remainder of a
+    # longer one whose other items are atoms, and the question must say so to stay true.
+    taught = [f.statement for f in ctx.facts.list_for_topic(ctx.user_id, topic.id)
+              if f.id not in {x.id for x in loose}
+              and ctx.cards.for_facts(ctx.user_id, [f.id])]
+    answer = ctx.llm.ask(
+        "lists", ListCards, prompts.lists(topic.title),
+        source=f"### Facts\n{_numbered([f.statement for f in loose])}"
+               f"\n\n### Facts that already have cards\n"
+               + ("\n".join(f"- {s}" for s in taught) or "(none)")
+               + f"\n\n### Source text\n{context}")
+
+    used: set[int] = set()
+    made: list[Card] = []
+    end = max((p.position for p in passages), default=0.0) + 1.0
+    for draft in answer.cards:
+        items = [i for i in dict.fromkeys(draft.fact_indexes)
+                 if 0 <= i < len(loose) and i not in used]
+        if len(items) < 2:
+            continue  # one item is not a list; an invented index is not a fact
+        used.update(items)
+        card = ctx.cards.create(ctx.user_id, {
+            "question": markdown_to_doc(draft.question),
+            "answer": markdown_to_doc(draft.answer),
+            "kind": "list",
+            "topic_id": topic.id,
+            "theme": topic.title,
+            "position": end,     # after the topic's atoms in teaching order
+        })
+        labels = list(draft.item_labels)
+        with Session(ctx.engine) as session:
+            for n, index in enumerate(items):
+                label = labels[draft.fact_indexes.index(index)] \
+                    if draft.fact_indexes.index(index) < len(labels) else loose[index].statement
+                session.add(CardPoint(id=uuid.uuid4().hex, card_id=card.id,
+                                      fact_id=loose[index].id, label=label.strip(),
+                                      position=float(n)))
+            session.commit()
+        made.append(card)
+    return made
+
+
 # ----------------------------------------------------------- step 8b: dedupe (Р23)
 
 
@@ -717,6 +790,7 @@ def run_source(ctx: Context, source) -> Run:
             continue
 
         waiting_on_a_passage = False
+        cards_pending = False    # step 7b must not mistake a fact awaiting its card
         for passage in passages:
             facts = run.step("facts", {"passage_id": passage.id},
                              lambda t=topic, p=passage: extract_facts(ctx, t, p))
@@ -727,6 +801,7 @@ def run_source(ctx: Context, source) -> Run:
                              lambda t=topic, p=passage, f=facts:
                                  write_cards(ctx, t, p, f))
             if cards is None:
+                cards_pending = True
                 continue
             # The critic edits cards instead of creating rows, so the log is what says
             # it already ran for this passage (JobRepository.has_done explains why).
@@ -754,6 +829,18 @@ def run_source(ctx: Context, source) -> Run:
                      lambda t=topic: write_synthesis(ctx, t))
         else:
             run.skip("synthesis")
+
+        # Step 7b sees the topic's uncarded detail facts together, so — like the
+        # synthesis — it waits for every passage, and runs once: declining to make a
+        # list leaves no row, so the log is its guard.
+        # It also waits for every passage's cards: a fact whose card is still being
+        # written would look "uncarded" and be folded into a list by mistake.
+        if waiting_on_a_passage or cards_pending \
+                or ctx.jobs.has_done(ctx.user_id, "lists", "topic_id", topic.id):
+            run.skip("lists")
+        else:
+            run.step("lists", {"topic_id": topic.id},
+                     lambda t=topic: write_list_cards(ctx, t))
 
     # Step 8b compares every card of the material, so it runs once, and only when the
     # whole material is done: a card still waiting to be written could be the very

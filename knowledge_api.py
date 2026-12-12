@@ -175,11 +175,14 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
             synthesis = session.exec(select(func.count()).select_from(Card).where(
                 Card.user_id == user_id, Card.kind == "synthesis",
                 Card.topic_id.in_(topic_ids))).one() if topic_ids else 0
+            lists = session.exec(select(func.count()).select_from(Card).where(
+                Card.user_id == user_id, Card.kind == "list", Card.archived == False,  # noqa: E712
+                Card.topic_id.in_(topic_ids))).one() if topic_ids else 0
         by_archived = {bool(a): int(n) for a, n in atoms}
         return {"topics": len(topic_ids), "passages": len(passage_ids),
                 "facts": len(fact_ids), "atoms": by_archived.get(False, 0),
                 "atoms_archived": by_archived.get(True, 0),
-                "synthesis": int(synthesis)}
+                "synthesis": int(synthesis), "lists": int(lists)}
 
     # ------------------------------------------------------- sources and runs
 
@@ -295,7 +298,7 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
             live = session.exec(
                 select(Card.id, Card.topic_id, Card.kind).where(
                     Card.user_id == user.id, Card.archived == False,  # noqa: E712
-                    Card.kind.in_(("atomic", "synthesis")))).all()
+                    Card.kind.in_(("atomic", "list", "synthesis")))).all()
         schedules = store.schedules(user.id)
 
         facts_by: dict[str, dict[str, int]] = {}
@@ -362,6 +365,14 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
             toc = session.exec(select(Card).where(
                 Card.user_id == user.id, Card.kind == "toc",
                 Card.topic_id == topic.id, Card.archived == False)).first()  # noqa: E712
+            list_cards = list(session.exec(select(Card).where(
+                Card.user_id == user.id, Card.kind == "list",
+                Card.topic_id == topic.id, Card.archived == False)  # noqa: E712
+                .order_by(Card.created_at)).all())
+            list_items = list(session.exec(select(CardPoint).where(
+                CardPoint.card_id.in_([c.id for c in list_cards]))
+                .order_by(CardPoint.position)).all()) if list_cards else []
+        in_list = {p.fact_id: p.card_id for p in list_items}
         unlock = synthesis.unlock_states(user.id).get(synth.id) if synth else None
 
         atoms_by: dict[str, list[dict]] = {}
@@ -395,7 +406,14 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
                 "topics": int(shared.get(f.id, 1)),
                 "atoms": atoms_by.get(f.id, []),
                 "has_live_atom": f.id in live_atom,
+                "list_card_id": in_list.get(f.id),   # Р27: taught as an item of a list
             } for f in facts],
+            "lists": [{
+                "card_id": c.id,
+                "question_text": doc_to_text(c.question),
+                "items": [{"fact_id": p.fact_id, "label": p.label}
+                          for p in list_items if p.card_id == c.id],
+            } for c in list_cards],
             "synthesis": None if synth is None else {
                 "card_id": synth.id,
                 "question_text": doc_to_text(synth.question),
@@ -417,7 +435,7 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
     def get_atom(card_id: str, user: User = Depends(get_current_user)):
         """One atom as the study screen shows it, plus where it came from."""
         card = cards.get(user.id, card_id)
-        if card is None or card.kind != "atomic":
+        if card is None or card.kind not in ("atomic", "list"):
             raise HTTPException(status_code=404, detail="Not found")
         return {**atom_card(card, user.id), **origin(user.id, card)}
 

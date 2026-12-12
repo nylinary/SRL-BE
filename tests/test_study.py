@@ -87,6 +87,12 @@ c = pick(soon)
 check("…and without learn-ahead the session is over", c.atom is None)
 check("…with the time to come back", c.counts["next_due_at"] == NOW + 600)
 
+from gitbook.study import LAST  # noqa: E402
+L1 = Atom("l1", "A", None, LAST, 9.0, 0.1, kind="list")
+check("a list card of a topic comes after the topic's atoms (Р27)",
+      [choose([L1, A3], {}, now=NOW, new_today=0, new_limit=20).atom.id,
+       choose([L1], {}, now=NOW, new_today=0, new_limit=20).atom.id] == ["a3", "l1"])
+
 print("day_start(): the owner's local midnight")
 t = datetime(2026, 12, 12, 22, 30, tzinfo=timezone.utc).timestamp()
 utc = lambda *a: datetime(*a, tzinfo=timezone.utc).timestamp()  # noqa: E731
@@ -173,6 +179,7 @@ ANSWERS = {
         {"card_index": 1, "ok": True, "problems": [], "fixed_question": "", "fixed_answer": ""}]},
     "judge": {"same": False, "reason": "разное"},
     "dedupe": {"groups": []},
+    "lists": {"cards": []},
 }
 
 

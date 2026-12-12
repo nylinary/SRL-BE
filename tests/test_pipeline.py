@@ -44,7 +44,13 @@ from gitbook.knowledge_store import (  # noqa: E402
 )
 from gitbook.migrate import upgrade_to_head  # noqa: E402
 from gitbook.models import Card, make_engine  # noqa: E402
-from pipeline.steps import Context, dedupe_cards, ingest_text, run_source  # noqa: E402
+from pipeline.steps import (  # noqa: E402
+    Context,
+    dedupe_cards,
+    ingest_text,
+    run_source,
+    write_list_cards,
+)
 
 URL = os.environ.get(
     "TEST_DATABASE_URL", f"postgresql://{getpass.getuser()}@127.0.0.1:5432/qt_test"
@@ -133,6 +139,7 @@ ANSWERS = {
     },
     "judge": {"same": True, "reason": "одно и то же утверждение"},
     "dedupe": {"groups": []},
+    "lists": {"cards": []},
 }
 
 
@@ -614,10 +621,47 @@ check("the dropped fact leaves its topics and loses its vector",
 check("…but stays, as the provenance of its archived card",
       ctx.cards.get(USER, gone_card.id).fact_id == gone_fact.id)
 
+print("uncarded detail facts that form a list become one card (Р27)")
+ltopic = ctx.topics.create(USER, title="functools.wraps")
+lpassage = ctx.passages.create(USER, topic_id=ltopic.id, text="wraps копирует атрибуты.",
+                               position=4.0)
+items = [ctx.facts.create(USER, statement=f"wraps копирует {a}", topic_ids=[ltopic.id],
+                          importance="detail", passage_id=lpassage.id)
+         for a in ("__module__", "__qualname__", "__annotations__")]
+carded = ctx.facts.create(USER, statement="wraps копирует __doc__", topic_ids=[ltopic.id],
+                          importance="detail", passage_id=lpassage.id)
+ctx.cards.create(USER, {"kind": "atomic", "topic_id": ltopic.id, "fact_id": carded.id})
+lister = StubProvider(overrides={"lists": {"cards": [
+    {"fact_indexes": [0, 1, 2, 9], "question": "Назови 3 атрибута, которые копирует wraps",
+     "answer": "- `__module__`\n- `__qualname__`\n- `__annotations__`",
+     "item_labels": ["`__module__`", "`__qualname__`", "`__annotations__`", "?"]},
+    {"fact_indexes": [1], "question": "одиночка", "answer": "x", "item_labels": ["x"]},
+]}})
+lctx = make_context(lister)
+made = write_list_cards(lctx, ltopic)
+check("one list card, the one-item 'list' ignored", len(made) == 1, str(len(made)))
+check("…kind list, bound to its topic, no single fact",
+      made[0].kind == "list" and made[0].topic_id == ltopic.id and made[0].fact_id is None)
+check("…taught after the topic's passages", made[0].position == 5.0)
+with Session(engine) as session:
+    lpoints = session.exec(select(CardPoint).where(CardPoint.card_id == made[0].id)
+                           .order_by(CardPoint.position)).all()
+check("the detail fact that has its own card is not a list item",
+      carded.id not in {p.fact_id for p in lpoints})
+check("each item is a line bound to its fact, an invented index dropped",
+      [p.fact_id for p in lpoints] == [f.id for f in items]
+      and lpoints[1].label == "`__qualname__`", str([p.label for p in lpoints]))
+check("a topic with a list card is not asked again",
+      write_list_cards(lctx, ltopic) == [] and lister.calls.count("lists") == 1)
+few = ctx.topics.create(USER, title="Одна мелочь")
+ctx.facts.create(USER, statement="мелочь", topic_ids=[few.id], importance="detail")
+check("fewer than two loose details → no question asked",
+      write_list_cards(lctx, few) == [] and lister.calls.count("lists") == 1)
+
 print("the run log")
 summary = JobRepository(engine).summary(USER)
 check("every step appears in the log",
-      {"plan", "reuse", "split", "facts", "cards", "critic", "synthesis", "dedupe"}
+      {"plan", "reuse", "split", "facts", "cards", "critic", "synthesis", "lists", "dedupe"}
       <= set(summary), str(sorted(summary)))
 check("the log holds both outcomes of the facts step",
       {"waiting", "done"} <= set(summary["facts"]), str(summary["facts"]))

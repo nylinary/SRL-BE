@@ -46,6 +46,7 @@ sites.
 | `cards` | fact → 1–2 atomic cards | strong |
 | `synthesis` | topic → synthesis card + checklist points | strong |
 | `critic` | is this card faithful, unambiguous, hint-free? | medium |
+| `lists` | uncarded detail facts → one enumeration card per list (step 7b, Р27) | strong |
 | `dedupe` | do two cards of one material test the same thing? (step 8b, Р23) | medium |
 | `judge` | same topic / same fact? (only the grey zone) | cheap |
 | `moderation` | classify an upload before anything is generated | cheap |

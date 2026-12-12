@@ -42,6 +42,7 @@ ROLE_TIERS: dict[str, str] = {
     "facts": STRONG,      # passage → atomic statements, core/detail
     "cards": STRONG,      # fact → 1–2 atomic cards
     "synthesis": STRONG,  # topic → synthesis card + its checklist points
+    "lists": STRONG,      # uncarded detail facts → one enumeration card per list (Р27)
     "critic": MEDIUM,     # is this card faithful, unambiguous, hint-free?
     "dedupe": MEDIUM,     # do two cards of one material test the same thing? (Р23)
     "judge": CHEAP,       # same topic / same fact? only the grey zone reaches it

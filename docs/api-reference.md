@@ -82,7 +82,7 @@ answers outstanding; moves on by itself once one appears) | `failed`. `last_pass
 `{ran:{step:n}, skipped:{step:n}, errors:[…], waiting, calls, usd, usd_estimated, seconds,
 provider}`. `waiting_on` is a count.
 
-**`produced`**: `{topics, passages, facts, atoms, atoms_archived, synthesis}` — what this
+**`produced`**: `{topics, passages, facts, atoms, atoms_archived, synthesis, lists}` — what this
 source has turned into so far. Topics are counted where the source created them; a topic
 reused from another source counts there.
 
@@ -92,13 +92,15 @@ reused from another source counts there.
 |--------|------|:---:|-------|
 | GET | `/api/topics` | 🔐 | Every topic → `{topics:[{id, title, scope, parents[], source_id, position, facts, core_facts, atoms, new, due, learned, synthesis_card_id}]}`. `parents` are `part_of` targets; `learned` = atoms in FSRS `Review` state |
 | GET | `/api/topics/{id}` | 🔐 | The topic page: `parents[]`/`children[]` (`{id,title}`), `passages[]` (`{id, position, heading, text, html}`, in order — the topic's text), `facts[]` and `synthesis` (below) |
-| GET | `/api/atoms/{id}` | 🔐 | One atom as the study screen shows it (below). `404` for a card that is not `kind='atomic'` |
+| GET | `/api/atoms/{id}` | 🔐 | One atom (or `list` card) as the study screen shows it (below). `404` for any other kind |
 
 A **fact** on the topic page: `{id, statement, importance, passage_id, topics, atoms[],
-has_live_atom}` — `topics` is how many topics share it (2+ is the overlap the graph is
+has_live_atom, list_card_id}` — `topics` is how many topics share it (2+ is the overlap the graph is
 built from), `atoms[]` is `{id, question_text, archived, state, due}`. Facts with **no**
 live atom are listed too (`has_live_atom:false`): the `detail` facts the pipeline chose
-not to card (Р27) and those whose card the critic archived.
+not to card and those whose card the critic archived. `list_card_id` is set when the
+fact is taught as an item of a list card (Р27). The page also has `lists: [{card_id,
+question_text, items:[{fact_id, label}]}]`.
 
 `synthesis` is `null` or `{card_id, question_text, unlocked, unlock, points:[{id, label,
 fact_id, has_live_atom, miss_streak, last_outcome}]}`; `has_live_atom` flags a point

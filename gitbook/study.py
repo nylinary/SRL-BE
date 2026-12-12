@@ -43,6 +43,12 @@ from .knowledge import Fact, Passage, Topic, TopicEdge
 from .models import Card, Review
 
 
+# Cards that start "new" and are introduced under the daily limit: atoms, and the list
+# cards of step 7b (Р27), which are learnt the same way — one question, graded 1–4.
+LEARNABLE = ("atomic", "list")
+LAST = 1e9
+
+
 @dataclass(frozen=True)
 class Atom:
     """What the picker needs to know about one card of the pool.
@@ -185,20 +191,23 @@ class StudyPlanner:
         with Session(self.engine) as session:
             rows = session.exec(
                 select(Card.id, Card.topic_id, Fact.passage_id, Passage.position,
-                       Card.position, Card.created_at)
+                       Card.position, Card.created_at, Card.kind)
                 .select_from(Card)
                 .outerjoin(Fact, Fact.id == Card.fact_id)
                 .outerjoin(Passage, Passage.id == Fact.passage_id)
                 .where(
                     Card.user_id == user_id,
-                    Card.kind == "atomic",
+                    Card.kind.in_(LEARNABLE),
                     Card.archived == False,  # noqa: E712 - SQL, not Python
                     or_(Card.unlocked_at.is_(None), Card.unlocked_at <= now),
                 )
             ).all()
+        # A list card has no passage of its own: it gathers details from the whole
+        # topic, so it is taught after the topic's atoms.
         return [Atom(id=r[0], topic_id=r[1], passage_id=r[2],
-                     passage_position=float(r[3] or 0.0), position=float(r[4] or 0.0),
-                     created_at=float(r[5] or 0.0)) for r in rows]
+                     passage_position=LAST if r[6] == "list" else float(r[3] or 0.0),
+                     position=float(r[4] or 0.0), created_at=float(r[5] or 0.0),
+                     kind=r[6]) for r in rows]
 
     def opened(self, user_id: str, *, now: float) -> list[tuple[Atom, float]]:
         """Open synthesis and toc cards, each with the moment it opened."""
@@ -284,7 +293,7 @@ class StudyPlanner:
         last_passage = next((a.passage_id for a in everything if a.id == last), None)
         new_today = self.introduced_since(
             user_id, day_start(now, tz_offset_minutes),
-            {a.id for a in everything if a.kind == "atomic"})
+            {a.id for a in everything if a.kind in LEARNABLE})
 
         return choose(
             pool, pool_schedules, now=now, new_today=new_today,

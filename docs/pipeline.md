@@ -32,6 +32,7 @@ refuses to guess whose they are.
 | 6 | `cards` | facts → `cards` (`kind='atomic'`) | a fact's card, archived or not, or the log |
 | 7 | `synthesis` | topic → synthesis card + `card_points` | the topic's synthesis card |
 | 8 | `critic` | cards + their passage → fixes, archivals | the run log |
+| 7b | `lists` | the topic's uncarded `detail` facts → `cards` (`kind='list'`) + items | a list card of the topic, or the log; waits for every passage's facts and cards |
 | 8b | `dedupe` | every live atom of the source → archivals, fact merges | the run log; runs once, after everything else |
 
 Step 9 (`link`: the topic graph's `related` edges and bridge cards) is stage 4 and not
@@ -71,6 +72,22 @@ checks (`JobRepository.has_done`) cannot mistake one for the other.
 
 > The CLI `run` does not go through the queue. Running it on a source the worker is
 > processing at the same moment is the race the one-run rule prevents — don't.
+
+## Step 7b: lists of details (Р27)
+
+Step 6 declines, on purpose, to card a fact that is one item of a list — "what does
+`wraps` do with `__qualname__`?" has the same answer as four neighbours. Such facts used
+to fall through every crack: no atom, and not a checklist point either (points are core
+facts). Step 7b shows the `lists` role a topic's `detail` facts that have **no card at
+all**, plus the facts that do, and gets back one card per list (`kind='list'`, graded
+1–4 like an atom, taught after the topic's atoms). Its items are `card_points` rows bound
+to their facts, which is how the topic page knows which facts a list card teaches.
+
+The list is often the remainder of a longer one whose other items already are atoms, so
+the question has to say so to stay true: on the owner's `wraps` card it is "which
+**three** attributes, besides `__name__` and `__doc__`, does wraps copy?" — not "name
+the three attributes", which would be false (it copies five). That rule came from the
+first real run (REWORK.md § 11g).
 
 ## Step 8b: duplicates across a material (Р23)
 

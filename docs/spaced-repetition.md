@@ -41,7 +41,7 @@ the owner sees next is the job of `gitbook/study.py` (`POST /api/study/next`), f
    the topic's passages (`intro`) — "read this in two minutes" — so the atoms land on an
    explanation rather than out of nowhere.
 
-Only `kind='atomic'`, unarchived, unlocked cards are in this pool. The old picker
+Only `kind='atomic'` and `kind='list'` (Р27: a list of details asked at once, taught after the topic's atoms), unarchived, unlocked cards are in this pool. The old picker
 (`POST /api/questions/random`) keeps serving the **legacy** cards only, so the old screen
 neither leaks atoms past the daily limit nor schedules archived cards.
 
