@@ -25,6 +25,11 @@ backend/
 │   ├── openai_provider.py     # any OpenAI-compatible endpoint (OpenRouter, Ollama…)
 │   ├── handoff_provider.py    # no API: requests to files, answered by the driver
 │   └── embedder.py        # the only module that makes vectors; local | hash providers
+├── pipeline/              # material → atomic cards (docs/pipeline.md)
+│   ├── schemas.py         # what each step may answer — the real specification
+│   ├── prompts.py         # the instructions; this is where quality lives
+│   ├── steps.py           # the steps and the resumable run
+│   └── cli.py             # python -m pipeline …
 ├── migrations/            # Alembic: env.py + versions/ (the schema's history)
 ├── auth/
 │   ├── tokens.py          # issue/read our session JWT and the OAuth state token
@@ -43,7 +48,7 @@ backend/
 │   ├── render.py          # GitBook markdown → HTML (used only by /asset-era content)
 │   └── source.py          # GitLab asset proxy (backs /asset)
 └── tests/                 # test_ai, test_auth, test_content, test_knowledge,
-                        # test_parser, test_reading, test_store
+                        # test_parser, test_pipeline, test_reading, test_store
 ```
 
 > The `gitbook/` package keeps its name for git history; it is the application core, not

@@ -37,8 +37,11 @@ from pipeline.steps import (  # noqa: E402
 )
 
 
+BASE_DIR = Path(__file__).resolve().parent.parent
+
+
 def _context(user_id: str | None) -> Context:
-    load_dotenv()
+    load_dotenv(BASE_DIR / ".env")
     settings = Settings.from_env()
     owner = user_id or os.environ.get("PIPELINE_USER_ID", "").strip()
     if not owner:
@@ -75,6 +78,32 @@ def cmd_ingest_text(args) -> int:
     return 0
 
 
+def _print_cost(rows: list[dict]) -> None:
+    """Per-role tokens and money for the calls this process made."""
+    if not rows:
+        return
+    estimated = any(row.get("estimated") for row in rows)
+    money = "projected_usd" if estimated else "usd"
+
+    per_role: dict[str, list[int | float]] = {}
+    for row in rows:
+        bucket = per_role.setdefault(str(row.get("role")), [0, 0, 0, 0.0])
+        bucket[0] += 1
+        bucket[1] += row.get("input_tokens") or 0
+        bucket[2] += row.get("output_tokens") or 0
+        bucket[3] += row.get(money) or 0.0
+
+    print(f"\n{'role':<11}{'calls':>6}{'in':>9}{'out':>8}{'usd':>10}")
+    for role in sorted(per_role, key=lambda r: -per_role[r][3]):
+        calls, tin, tout, usd = per_role[role]
+        print(f"{role:<11}{calls:>6}{tin:>9}{tout:>8}{usd:>10.4f}")
+    totals = [sum(b[i] for b in per_role.values()) for i in range(4)]
+    print(f"{'total':<11}{totals[0]:>6}{totals[1]:>9}{totals[2]:>8}{totals[3]:>10.4f}")
+    if estimated:
+        print("tokens estimated from text length, priced at the Claude tier the role "
+              "would have used: an order of magnitude, not a bill.")
+
+
 def cmd_run(args) -> int:
     ctx = _context(args.user)
     source = _source_or_die(ctx, args.source_id)
@@ -88,6 +117,8 @@ def cmd_run(args) -> int:
         print(f"nothing to do: {', '.join(sorted(set(run.skipped)))}")
     for error in run.errors:
         print(f"FAILED  {error}")
+
+    _print_cost(ctx.llm.cost_report())
 
     if run.pending:
         print(f"\nwaiting for {len(run.pending)} answer(s):")
@@ -103,7 +134,7 @@ def cmd_run(args) -> int:
 
 
 def cmd_pending(args) -> int:
-    load_dotenv()
+    load_dotenv(BASE_DIR / ".env")
     settings = Settings.from_env()
     if settings.llm_provider != "handoff":
         print(f"LLM_PROVIDER is {settings.llm_provider!r}; only 'handoff' has a queue.")
@@ -175,31 +206,32 @@ def cmd_show(args) -> int:
 
 
 def cmd_cost(args) -> int:
+    """What the run log holds. Token numbers belong to `run`, which prints its own.
+
+    Usage is per provider instance and is not stored: a separate process has made no
+    calls and must not pretend otherwise. Under the handoff provider a repeat of
+    ``run`` reads every answer from disk and so reprices the whole run for free.
+    """
     ctx = _context(args.user)
-    rows = ctx.llm.cost_report()
     summary = ctx.jobs.summary(ctx.user_id)
 
-    print("steps recorded in `jobs`:")
+    print("steps recorded in `jobs` (done = finished once; waiting = rounds spent "
+          "waiting for an answer):")
     for kind in sorted(summary):
         states = " · ".join(f"{s}={n}" for s, n in sorted(summary[kind].items()))
         print(f"  {kind:<10} {states}")
-
+    rows = ctx.llm.cost_report()
+    if not rows and hasattr(ctx.llm, "queue_cost"):
+        # A resumed run makes almost no calls: every step returns early from its own
+        # guard. The queue on disk is what the whole run actually consisted of.
+        rows = ctx.llm.queue_cost()
+        if rows:
+            print("\npriced from the handoff queue on disk (the whole run, "
+                  "not one process):")
+    _print_cost(rows)
     if not rows:
-        print("\nNo LLM calls in this process — cost is reported per run, not stored.")
-        print("It is the `run` command's own process that holds the numbers.")
-        return 0
-
-    estimated = any(row.get("estimated") for row in rows)
-    money_key = "projected_usd" if estimated else "usd"
-    total_in = sum(row.get("input_tokens") or 0 for row in rows)
-    total_out = sum(row.get("output_tokens") or 0 for row in rows)
-    total_usd = sum(row.get(money_key) or 0.0 for row in rows)
-
-    print(f"\n{len(rows)} call(s): {total_in} in / {total_out} out tokens")
-    print(f"{'projected' if estimated else 'actual'} cost: ${total_usd:.4f}")
-    if estimated:
-        print("(estimated from text length and priced as the Claude tier — "
-              "an order of magnitude, not a bill)")
+        print("\nNo calls to price: this provider keeps usage per process and "
+              "`run` prints its own.")
     return 0
 
 

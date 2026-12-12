@@ -12,7 +12,8 @@ schedule, review history, and trained FSRS weights.
 | Doc | What's in it |
 |-----|--------------|
 | [REWORK.md](REWORK.md) | **The SRL rework: plan, decisions, progress — read this first** |
-| [ai.md](ai.md) | The AI layer: typed Claude calls, role→model map, embeddings |
+| [ai.md](ai.md) | The AI layer: the provider contract, the three adapters, embeddings |
+| [pipeline.md](pipeline.md) | The AI pipeline: material → atomic cards, the CLI, resumability |
 | [architecture.md](architecture.md) | Components, request flow, tech stack, module map |
 | [authentication.md](authentication.md) | Social + email/password login, JWT, admin, provider setup |
 | [data-model.md](data-model.md) | Tables (study + knowledge layers), per-user scoping, migrations, orphan claiming |

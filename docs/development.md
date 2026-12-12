@@ -47,9 +47,11 @@ TEST_DATABASE_URL=postgresql://postgres@localhost:5432/qt_test \
   uv run python tests/test_reading.py      # incremental-reading tree
 TEST_DATABASE_URL=postgresql://postgres@localhost:5432/qt_test \
   uv run python tests/test_knowledge.py    # topics, facts, graph walks, cascades
+TEST_DATABASE_URL=postgresql://postgres@localhost:5432/qt_test \
+  uv run python tests/test_pipeline.py     # the pipeline against a stub provider
 ```
 
-The three Postgres suites drop and rebuild the whole `public` schema **from the
+The four Postgres suites drop and rebuild the whole `public` schema **from the
 migrations** (so the suites exercise the migration path), and refuse to run against a
 database whose name doesn't contain `test`. Run them one at a time: each resets the
 schema on import.

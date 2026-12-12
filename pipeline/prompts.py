@@ -87,8 +87,10 @@ The topic's scope: {scope}
 
 Rules:
 
-- 3 to 8 passages. One thought per passage: a passage is what you would read once
-  before being asked about it;
+- one thought per passage: a passage is what you would read once before being asked
+  about it. Usually that means 3 to 8 passages, but return **fewer if the topic holds
+  fewer thoughts** — splitting a code sample away from the thought it illustrates to
+  reach a number is worse than answering with two passages;
 - use the source's own words. Reorder and drop, do not rewrite; keep code blocks whole
   and attached to the passage that explains them;
 - a code sample without its explanation is not a passage. Put them together;
@@ -115,7 +117,11 @@ A fact is ONE complete statement that could be true or false on its own:
   otherwise. Be strict: most facts in a passage are details, and marking everything
   core makes the mark useless;
 - extract only what the passage says. If the passage implies something widely known but
-  does not state it, leave it out.
+  does not state it, leave it out;
+- do not extract a fact that merely restates the topic's title or its scope. "An async
+  decorator is for async functions" is the title said twice: it produces a card whose
+  question contains its own answer, and the first real run had to throw two such cards
+  away.
 
 Return them in the order the passage makes them.
 

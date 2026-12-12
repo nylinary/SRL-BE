@@ -137,8 +137,13 @@ class Run:
                                  error=str(error))
             return None
         self.done.append(kind)
-        self.ctx.jobs.record(self.ctx.user_id, kind=kind, status=JobRepository.DONE,
-                             payload=payload)
+        # Record a finished step once. A later pass calls the same step again and it
+        # returns early from its own guard; logging that as another "done" would make
+        # the run report grow with every re-run and say more work happened than did.
+        key, value = next(iter(payload.items()))
+        if not self.ctx.jobs.has_done(self.ctx.user_id, kind, key, value):
+            self.ctx.jobs.record(self.ctx.user_id, kind=kind,
+                                 status=JobRepository.DONE, payload=payload)
         return result
 
     def skip(self, kind: str) -> None:
@@ -365,12 +370,30 @@ def write_cards(ctx: Context, topic: Topic, passage: Passage,
     Returns **every** live card of these facts, not only the new ones: the critic runs
     after this step, and a run that stopped between the two would otherwise leave those
     cards unjudged for good.
+
+    Two things count as "already attempted", and both were found by the first real run,
+    each of which otherwise re-asked this step on every pass — paid for every time on a
+    real API:
+
+    - a fact whose only card the critic **archived**. Otherwise the two steps loop: this
+      one sees a fact with no live card and writes one, the critic archives it again, and
+      the next pass asks once more. The journal's rule is one regeneration, which the
+      critic's own correction already is;
+    - a fact the step **declined to card at all**. The prompt says so explicitly — a
+      fact that cannot make a card satisfying the atomicity rules should be skipped
+      rather than turned into a bad card — so a skip leaves no row behind, and the log
+      is the only place it is written down.
+
+    Either way the fact ends up without a card, which the run report shows instead of
+    the pipeline retrying it forever.
     """
-    existing = [c for c in ctx.cards.for_facts(ctx.user_id, [f.id for f in facts])
-                if not c.archived]
-    covered = {c.fact_id for c in existing}
-    missing = [f for f in facts if f.id not in covered]
+    all_cards = ctx.cards.for_facts(ctx.user_id, [f.id for f in facts])
+    existing = [c for c in all_cards if not c.archived]
+    attempted = {c.fact_id for c in all_cards}
+    missing = [f for f in facts if f.id not in attempted]
     if not missing:
+        return existing
+    if ctx.jobs.has_done(ctx.user_id, "cards", "passage_id", passage.id):
         return existing
 
     heading = (passage.source_span or {}).get("heading", "")
@@ -525,6 +548,13 @@ def run_source(ctx: Context, source) -> Run:
                 run.step("critic", {"passage_id": passage.id},
                          lambda t=topic, p=passage, c=cards: criticise(ctx, t, p, c))
 
-        run.step("synthesis", {"topic_id": topic.id},
-                 lambda t=topic: write_synthesis(ctx, t))
+        # Only once the topic has core facts: otherwise the step would do nothing and
+        # still be logged as done, which makes the run log lie about what happened.
+        has_core = any(f.importance == "core"
+                       for f in ctx.facts.list_for_topic(ctx.user_id, topic.id))
+        if has_core:
+            run.step("synthesis", {"topic_id": topic.id},
+                     lambda t=topic: write_synthesis(ctx, t))
+        else:
+            run.skip("synthesis")
     return run

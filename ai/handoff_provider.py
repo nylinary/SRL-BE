@@ -35,6 +35,7 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from .llm import (
+    ROLE_TIERS,
     AnswerPending,
     DEFAULT_SYSTEM,
     LlmError,
@@ -222,3 +223,42 @@ class HandoffProvider:
 
     def cost_report(self) -> list[dict[str, object]]:
         return list(self.usage)
+
+    def queue_cost(self) -> list[dict[str, object]]:
+        """Price the whole queue on disk, not just this process's calls.
+
+        ``cost_report`` only knows the calls one process made, and a resumed run makes
+        almost none: every step returns early from its own guard. But the question
+        stage 2 has to answer — what would this run have cost against the API — is
+        answerable from the files themselves, which are the run's lasting artefact.
+
+        Input is measured from the request file, because that is what the API would
+        receive: system prompt, instruction, source and the schema (sent as the output
+        format, and charged). Output is measured from the answer.
+        """
+        from .anthropic_provider import MODELS, PRICES
+
+        rows: list[dict[str, object]] = []
+        for request in sorted(self.pending_dir.glob("*.md")):
+            answer_file = self.answers_dir / f"{request.stem}.json"
+            if not answer_file.exists():
+                continue   # abandoned or still waiting: nothing was ever answered
+            role = request.stem.rsplit("-", 1)[0]
+            tier = ROLE_TIERS.get(role)
+            if tier is None:
+                continue
+            model = MODELS[tier]
+            per_in, per_out = PRICES.get(model, (0.0, 0.0))
+            input_tokens = estimate_tokens(request.read_text(encoding="utf-8"))
+            output_tokens = estimate_tokens(answer_file.read_text(encoding="utf-8"))
+            rows.append({
+                "role": role,
+                "model": f"handoff:{tier}",
+                "input_tokens": input_tokens,
+                "output_tokens": output_tokens,
+                "estimated": True,
+                "projected_model": model,
+                "projected_usd": round(
+                    (input_tokens * per_in + output_tokens * per_out) / 1_000_000, 6),
+            })
+        return rows
