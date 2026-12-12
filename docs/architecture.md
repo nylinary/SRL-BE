@@ -47,12 +47,13 @@ backend/
 │   ├── migrate.py         # running Alembic in-process (tests, scripts)
 │   ├── store.py           # ReviewStore: per-user FSRS state + scheduler cache
 │   ├── study.py           # the atom picker: due, daily new limit, siblings, order
+│   ├── synthesis.py       # synthesis cards: unlock, checklist grading, probes, toc
 │   ├── optimizer.py       # OptimizerService: per-user weight training
 │   ├── render.py          # GitBook markdown → HTML (used only by /asset-era content)
 │   └── source.py          # GitLab asset proxy (backs /asset)
 └── tests/                 # test_ai, test_auth, test_content, test_knowledge,
                         # test_parser, test_pipeline, test_reading, test_store,
-                        # test_study
+                        # test_study, test_synthesis
 ```
 
 > The `gitbook/` package keeps its name for git history; it is the application core, not

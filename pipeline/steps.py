@@ -26,12 +26,12 @@ import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from sqlmodel import Session
+from sqlmodel import Session, select
 
 from ai import (AnswerPending, LlmError, LlmProvider, cosine, get_embedder,
                 get_llm)
 from content import CardRepository, doc_to_markdown, doc_to_text, markdown_to_doc
-from gitbook.knowledge import CardPoint, Fact, Passage, Topic
+from gitbook.knowledge import CardPoint, Fact, FactTopic, Passage, Topic
 from gitbook.knowledge_store import (
     SIMILARITY_REUSE,
     FactRepository,
@@ -47,6 +47,7 @@ from . import prompts
 from .schemas import (
     CriticReport,
     CardSet,
+    DuplicateReport,
     FactList,
     PassageSplit,
     SameThing,
@@ -597,6 +598,92 @@ def criticise(ctx: Context, topic: Topic, passage: Passage,
     return counts
 
 
+# ----------------------------------------------------------- step 8b: dedupe (Р23)
+
+
+def dedupe_cards(ctx: Context, source, topics: list[Topic]) -> dict[str, int]:
+    """Step 8b — archive cards that test what another card of the same material tests.
+
+    The critic sees the cards of **one passage**, so a duplicate across passages or topics
+    is invisible to it: on the owner's material "in what form is the class applied as a
+    decorator — ``@atomic()``" passed in two topics (REWORK.md § 11b). This step shows the
+    judge every live atom of the source at once.
+
+    The scope is the source, not a topic, because that example crossed topics. A
+    duplicate across two sources is left alone: fact-level deduplication (step 5) is
+    what catches those, and it already did on the owner's material.
+
+    The dropped card is archived, never deleted. When it was the **only** live atom of
+    its fact, that fact is merged into the kept card's fact (:func:`_merge_fact`), so the
+    checklist point standing for it does not end up with no atom to probe (Р24) — and
+    the point keeps its id and its grades (the open question of Р30).
+    """
+    cards = [c for topic in topics
+             for c in ctx.cards.for_topic(ctx.user_id, topic.id, kind="atomic")
+             if not c.archived]
+    cards = list({c.id: c for c in cards}.values())
+    if len(cards) < 2:
+        return {"groups": 0, "archived": 0, "merged_facts": 0}
+
+    titles = {t.id: t.title for t in topics}
+    lines, current = [], None
+    for i, card in enumerate(cards):
+        if card.topic_id != current:
+            current = card.topic_id
+            lines.append(f"\n### {titles.get(current, '')}")
+        lines.append(f"[{i}] Q: {doc_to_markdown(card.question)}\n"
+                     f"    A: {doc_to_markdown(card.answer)}")
+    report = ctx.llm.ask("dedupe", DuplicateReport, prompts.dedupe(source.title),
+                         source="\n".join(lines).strip())
+
+    counts = {"groups": 0, "archived": 0, "merged_facts": 0}
+    dropped: set[int] = set()
+    for group in report.groups:
+        indexes = [i for i in dict.fromkeys(group.card_indexes)
+                   if 0 <= i < len(cards) and i not in dropped]
+        if group.keep_index not in indexes or len(indexes) < 2:
+            continue  # an index the model invented, or a group already taken apart
+        keep = cards[group.keep_index]
+        counts["groups"] += 1
+        for i in indexes:
+            if i == group.keep_index:
+                continue
+            drop = cards[i]
+            ctx.cards.archive(ctx.user_id, drop.id)
+            dropped.add(i)
+            counts["archived"] += 1
+            if drop.fact_id and keep.fact_id and drop.fact_id != keep.fact_id \
+                    and _merge_fact(ctx, drop.fact_id, keep.fact_id):
+                counts["merged_facts"] += 1
+    return counts
+
+
+def _merge_fact(ctx: Context, gone: str, into: str) -> bool:
+    """Fold a fact whose last live card was archived as a duplicate into the kept one.
+
+    Only when ``gone`` has no other live atom — otherwise it is still taught and stays.
+    The kept fact joins every topic of the old one, checklist points are re-pointed (same
+    point ids, so their grade history survives), and the old fact leaves its topics and
+    loses its vector: it remains as the provenance of its archived card, but is no longer
+    a candidate any later deduplication could attach new material to.
+    """
+    if any(not c.archived for c in ctx.cards.for_facts(ctx.user_id, [gone])):
+        return False
+    ctx.facts.attach_topics(into, ctx.facts.topic_ids_of(gone))
+    with Session(ctx.engine) as session:
+        for point in session.exec(select(CardPoint).where(CardPoint.fact_id == gone)).all():
+            point.fact_id = into
+            session.add(point)
+        for row in session.exec(select(FactTopic).where(FactTopic.fact_id == gone)).all():
+            session.delete(row)
+        fact = session.get(Fact, gone)
+        if fact is not None:
+            fact.embedding = None
+            session.add(fact)
+        session.commit()
+    return True
+
+
 def _numbered(items: list[str]) -> str:
     return "\n".join(f"[{i}] {text}" for i, text in enumerate(items))
 
@@ -667,4 +754,15 @@ def run_source(ctx: Context, source) -> Run:
                      lambda t=topic: write_synthesis(ctx, t))
         else:
             run.skip("synthesis")
+
+    # Step 8b compares every card of the material, so it runs once, and only when the
+    # whole material is done: a card still waiting to be written could be the very
+    # duplicate it is looking for. Its output is archivals, so the log is its guard.
+    if run.pending or run.errors:
+        run.skip("dedupe")
+    elif ctx.jobs.has_done(ctx.user_id, "dedupe", "source_id", source.id):
+        run.skip("dedupe")
+    else:
+        run.step("dedupe", {"source_id": source.id},
+                 lambda: dedupe_cards(ctx, source, topics))
     return run

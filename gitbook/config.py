@@ -141,6 +141,11 @@ class Settings:
     # --- study discipline (docs/REWORK.md § 6.4, docs/spaced-repetition.md) ---
     daily_new_atoms: int           # new atoms introduced per local day; 0 = none
     learn_ahead_minutes: int       # with nothing due, a card due this soon is shown early
+    # --- synthesis cards (docs/REWORK.md § 6.2) ---
+    synthesis_unlock_share: float      # share of points whose atoms are learnt to open it
+    synthesis_unlock_stability: float  # days of FSRS stability that count as "learnt"
+    synthesis_again_share: float       # misses above this share grade the synthesis Again
+    toc_miss_streak: int               # "forgot the point exists" this many times → toc card
 
     @property
     def has_token(self) -> bool:
@@ -218,6 +223,11 @@ class Settings:
             job_stale_seconds=int(os.environ.get("JOB_STALE_SECONDS", "900")),
             daily_new_atoms=int(os.environ.get("DAILY_NEW_ATOMS", "20")),
             learn_ahead_minutes=int(os.environ.get("LEARN_AHEAD_MINUTES", "20")),
+            synthesis_unlock_share=float(os.environ.get("SYNTHESIS_UNLOCK_SHARE", "0.8")),
+            synthesis_unlock_stability=float(
+                os.environ.get("SYNTHESIS_UNLOCK_STABILITY", "3")),
+            synthesis_again_share=float(os.environ.get("SYNTHESIS_AGAIN_SHARE", "0.3")),
+            toc_miss_streak=int(os.environ.get("TOC_MISS_STREAK", "3")),
         )
 
 

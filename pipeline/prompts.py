@@ -188,6 +188,36 @@ your checklist, point by point. So:
 {LANGUAGE_RULE}"""
 
 
+def dedupe(title: str) -> str:
+    """Step 8b (Р23) — duplicates the per-passage critic cannot see."""
+    return f"""Below are ALL the atomic flashcards made from one piece of material
+("{title}"), grouped under the topic each belongs to. Each was checked on its own, against
+its own passage; nobody has yet compared them with each other. Do that now.
+
+Report a group when two or more cards test **the same knowledge**: someone who answers
+one would answer the others from the very same memory, so keeping all of them only
+repeats one review. Typical cases: the same question reworded; one card's answer
+contained in another card on the same subject; the same fact asked once in a general
+topic and again in a subtopic.
+
+NOT duplicates — leave these alone:
+
+- cards about **different subjects** that happen to share an answer (the same syntax
+  used by two different mechanisms is two facts, one per mechanism);
+- a general statement and a specific case of it, when the specific card adds something
+  the general one does not say;
+- two cards on one fact that ask from different directions (A→B and B→A) on purpose.
+
+For each group pick `keep_index`: the clearest, most self-contained card. Every other card
+of the group will be archived. When in doubt, do not report the group: a missed
+duplicate costs one extra review, a false one deletes a fact from the owner's practice.
+
+Return no groups at all if there are none — that is the expected answer for most
+material.
+
+{LANGUAGE_RULE}"""
+
+
 def critic(title: str) -> str:
     """Step 8 — judge each card against its source passage, and fix what can be fixed."""
     return f"""Judge each numbered card below against the passage it was made from

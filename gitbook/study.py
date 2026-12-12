@@ -24,9 +24,11 @@ And one thing the response *adds*: before the first atom of a topic nobody has s
 the topic's own text comes with the card (``intro``) — "read this in two minutes" — so
 the atoms land on an explanation rather than out of nowhere.
 
-Only ``kind='atomic'`` cards are picked here. Synthesis, bridge and table-of-contents
-cards join in stages 4–5, through their unlock rules; :func:`choose` takes a pool and
-does not care what built it.
+The pool is atoms plus every **open** synthesis and table-of-contents card (stage 4,
+``gitbook/synthesis.py``). Those are never "new": a synthesis card is due from the moment
+it opens (``unlocked_at``), a toc card from the moment it is made, and from their first
+grade on FSRS schedules them like any card — so they come through the due queue and the
+daily new-atom limit does not apply to them. Bridge cards join in stage 5 the same way.
 """
 
 from __future__ import annotations
@@ -43,7 +45,11 @@ from .models import Card, Review
 
 @dataclass(frozen=True)
 class Atom:
-    """What the picker needs to know about one atomic card."""
+    """What the picker needs to know about one card of the pool.
+
+    Named for what most of the pool is; ``kind`` says otherwise for a synthesis or toc
+    card, which has no passage and is never new (see the module docstring).
+    """
 
     id: str
     topic_id: str | None
@@ -51,6 +57,7 @@ class Atom:
     passage_position: float = 0.0
     position: float = 0.0
     created_at: float = 0.0
+    kind: str = "atomic"
 
 
 @dataclass
@@ -163,10 +170,15 @@ def _spread(queue: list[Atom], last_passage: str | None, exclude) -> Atom:
 class StudyPlanner:
     """Loads what :func:`choose` needs from the database, for one owner."""
 
-    def __init__(self, engine, store, settings) -> None:
+    def __init__(self, engine, store, settings, synthesis=None) -> None:
         self.engine = engine
         self.store = store
         self.settings = settings
+        if synthesis is None:
+            from .synthesis import SynthesisService
+
+            synthesis = SynthesisService(engine, store, settings)
+        self.synthesis = synthesis
 
     def atoms(self, user_id: str, *, now: float) -> list[Atom]:
         """Live, unlocked atomic cards with their passage — the whole pool."""
@@ -187,6 +199,23 @@ class StudyPlanner:
         return [Atom(id=r[0], topic_id=r[1], passage_id=r[2],
                      passage_position=float(r[3] or 0.0), position=float(r[4] or 0.0),
                      created_at=float(r[5] or 0.0)) for r in rows]
+
+    def opened(self, user_id: str, *, now: float) -> list[tuple[Atom, float]]:
+        """Open synthesis and toc cards, each with the moment it opened."""
+        with Session(self.engine) as session:
+            rows = session.exec(
+                select(Card.id, Card.topic_id, Card.kind, Card.position,
+                       Card.created_at, Card.unlocked_at)
+                .where(
+                    Card.user_id == user_id,
+                    Card.kind.in_(("synthesis", "toc")),
+                    Card.archived == False,  # noqa: E712 - SQL, not Python
+                    Card.unlocked_at.isnot(None), Card.unlocked_at <= now,
+                )
+            ).all()
+        return [(Atom(id=r[0], topic_id=r[1], passage_id=None, kind=r[2],
+                      position=float(r[3] or 0.0), created_at=float(r[4] or 0.0)),
+                 float(r[5])) for r in rows]
 
     def introduced_since(self, user_id: str, since: float, atom_ids: set[str]) -> int:
         """Atoms whose very first grade is after ``since`` — today's new atoms."""
@@ -231,6 +260,7 @@ class StudyPlanner:
         import time
 
         now = time.time() if now is None else now
+        self.synthesis.refresh_unlocks(user_id, now)
         everything = self.atoms(user_id, now=now)
         schedules = self.store.schedules(user_id)
 
@@ -241,15 +271,23 @@ class StudyPlanner:
         blocked = {needs for needs, needed in self.prerequisites(user_id)
                    if needed in has_new and needs != needed}
 
+        # Open synthesis/toc cards are due from the moment they opened until FSRS has a
+        # schedule of its own for them.
+        pool_schedules = dict(schedules)
+        for card, opened_at in self.opened(user_id, now=now):
+            everything.append(card)
+            pool_schedules.setdefault(card.id, {"due": opened_at, "state": 0, "reps": 0})
+
         pool = everything if scope is None else [a for a in everything
                                                  if a.topic_id in scope]
         last = self.last_graded(user_id)
         last_passage = next((a.passage_id for a in everything if a.id == last), None)
         new_today = self.introduced_since(
-            user_id, day_start(now, tz_offset_minutes), {a.id for a in everything})
+            user_id, day_start(now, tz_offset_minutes),
+            {a.id for a in everything if a.kind == "atomic"})
 
         return choose(
-            pool, schedules, now=now, new_today=new_today,
+            pool, pool_schedules, now=now, new_today=new_today,
             new_limit=self.settings.daily_new_atoms, last_passage=last_passage,
             exclude=exclude, topic_position=self.topic_positions(user_id),
             started_topics=started, blocked_topics=blocked,

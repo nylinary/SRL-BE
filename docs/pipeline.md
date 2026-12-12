@@ -32,6 +32,7 @@ refuses to guess whose they are.
 | 6 | `cards` | facts → `cards` (`kind='atomic'`) | a fact's card, archived or not, or the log |
 | 7 | `synthesis` | topic → synthesis card + `card_points` | the topic's synthesis card |
 | 8 | `critic` | cards + their passage → fixes, archivals | the run log |
+| 8b | `dedupe` | every live atom of the source → archivals, fact merges | the run log; runs once, after everything else |
 
 Step 9 (`link`: the topic graph's `related` edges and bridge cards) is stage 4 and not
 here yet. Nesting from step 3 is already written as `part_of` edges.
@@ -70,6 +71,26 @@ checks (`JobRepository.has_done`) cannot mistake one for the other.
 
 > The CLI `run` does not go through the queue. Running it on a source the worker is
 > processing at the same moment is the race the one-run rule prevents — don't.
+
+## Step 8b: duplicates across a material (Р23)
+
+The critic sees the cards of one passage, so a duplicate across passages or topics is
+invisible to it. Once **everything** of a source is done — nothing waiting, nothing
+failed — step 8b shows the `dedupe` role every live atom of the source, grouped by
+topic, and gets back groups of cards that test the same knowledge with one card to keep.
+The rest are archived (never deleted).
+
+If an archived card was the **only** live atom of its fact, the fact is merged into the
+kept card's fact: the kept fact joins the old fact's topics, checklist points are
+re-pointed to it **with their ids** (so their grades survive — the open question of
+Р30), and the old fact leaves its topics and loses its vector, so no later
+deduplication attaches new material to it. It stays as the provenance of its archived
+card.
+
+The scope is the source, not the topic, because the motivating case crossed topics.
+Duplicates across sources are fact-level and step 5 catches those. The prompt errs
+towards keeping: two cards about different subjects that share an answer are two facts.
+On the owner's three cards the step found **no** duplicates (REWORK.md § 11f).
 
 ## Two properties worth knowing
 

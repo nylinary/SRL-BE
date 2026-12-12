@@ -131,3 +131,18 @@ class CriticReport(BaseModel):
     """Step 8 — one verdict per card, with a fix where a fix is possible."""
 
     verdicts: list[Verdict]
+
+
+class DuplicateGroup(BaseModel):
+    card_indexes: list[int] = Field(
+        description="0-based indexes of two or more cards that test the same knowledge")
+    keep_index: int = Field(
+        description="The one card of the group to keep: the clearest, most self-contained")
+    reason: str = Field(description="One short sentence: what they all test")
+
+
+class DuplicateReport(BaseModel):
+    """Step 8b — groups of cards across one material's topics that test the same thing.
+    Empty when there are none, which is the usual answer."""
+
+    groups: list[DuplicateGroup] = Field(default_factory=list)

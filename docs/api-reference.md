@@ -23,7 +23,7 @@ Logout is client-side (drop the token). There is no server session to revoke.
 | GET | `/api/config` | 🔓 | Static: ratings, retention, algorithm |
 | GET | `/api/index` | 🔐 | Theme/subtheme tree with counts for the filters |
 | POST | `/api/questions/random` | 🔐 | Body `{theme?, subtheme?, answered_only, mode, exclude[]}`; picks the next card (FSRS order) among **legacy, unarchived** cards only — atoms have their own picker below. `404` if the pool is empty |
-| POST | `/api/reviews` | 🔐 | Body `{question_id, rating:1–4}`; grades any card — a legacy card or an atom — and advances FSRS (`reviews.source='direct'`) |
+| POST | `/api/reviews` | 🔐 | Body `{question_id, rating:1–4}`; grades any card — a legacy card, an atom, a toc card — and advances FSRS (`reviews.source='direct'`). **`409`** for a synthesis card: it is graded through its checklist |
 | GET | `/api/stats` | 🔐 | Per-card aggregates + `orphaned` flag |
 
 ## Cards
@@ -100,15 +100,19 @@ built from), `atoms[]` is `{id, question_text, archived, state, due}`. Facts wit
 live atom are listed too (`has_live_atom:false`): the `detail` facts the pipeline chose
 not to card (Р27) and those whose card the critic archived.
 
-`synthesis` is `null` or `{card_id, question_text, unlocked, points:[{id, label, fact_id,
-has_live_atom, miss_streak, last_outcome}]}` — read-only until stage 4; `has_live_atom`
-flags a point whose fact has no atom to fall back on (Р24).
+`synthesis` is `null` or `{card_id, question_text, unlocked, unlock, points:[{id, label,
+fact_id, has_live_atom, miss_streak, last_outcome}]}`; `has_live_atom` flags a point
+whose fact has no atom to fall back on (Р24). `unlock` is `{unlocked, points,
+points_with_atom, points_learnt, share, needed_share, children_pending[]}` — how far the
+card is from opening. `toc` is `null` or `{card_id, question_text}`.
 
 ### Study
 
 | Method | Path | Auth | Notes |
 |--------|------|:---:|-------|
-| POST | `/api/study/next` | 🔐 | Body `{topic_id?, exclude[], tz_offset_minutes}` → `{reason, card, intro, counts}`. Grade the card with `POST /api/reviews` |
+| POST | `/api/study/next` | 🔐 | Body `{topic_id?, exclude[], tz_offset_minutes}` → `{reason, card, intro, counts}`. Grade an atom or toc card with `POST /api/reviews`, a synthesis card with the endpoint below |
+| POST | `/api/study/synthesis/{card_id}/grade` | 🔐 | Body `{outcomes:[{point_id, outcome}], easy?}` — every point exactly once, `outcome` ∈ `good`·`weak`·`no_answer`·`no_structure`. → `{card_id, rating, score, progress, points[], toc}`. `400` incomplete/unknown · `404` not a synthesis card of yours · `409` still locked |
+| POST | `/api/study/probe/{event_id}` | 🔐 | Body `{passed}` — the answer to a probe → `{event_id, passed, atoms_graded[]}`. `409` if that event is not `no_structure` or is already answered |
 
 - `topic_id` limits the pool to that topic **and its subtopics** (`part_of`, cycle-safe);
   `404` if unknown.
@@ -123,6 +127,16 @@ flags a point whose fact has no atom to fall back on (Р24).
 - `intro` is set when `card` is the first atom of a topic nobody has started:
   `{topic_id, title, scope, passages[]}` — show it before the card.
 - `counts`: `{due, new_available, new_today, new_limit, new_left, next_due_at}`.
+- A synthesis `card` (`kind:"synthesis"`) also has `checklist: [{point_id, label,
+  has_live_atom}]` — the points to grade.
+
+Grading a synthesis card returns, per point, `{point_id, label, outcome, atoms_graded:
+[{card_id, rating}], probe, has_live_atom}`. `probe` is `null` or `{event_id, card_id,
+card}` for a `no_structure` point that has an atom: show `card` (the atom, same shape as
+above) — "and this one, do you remember it?" — then post the answer to
+`/api/study/probe/{event_id}`. `toc` is `{card_id, created}` when a point has just been
+forgotten `TOC_MISS_STREAK` times running. The rules are in
+[spaced-repetition.md](spaced-repetition.md#synthesis-cards-the-checklist).
 
 ## Optimizer (per user)
 

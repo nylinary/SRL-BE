@@ -126,6 +126,22 @@ class ReviewStore:
             ).all()
         return {r[0]: {"due": r[1], "state": r[2], "reps": r[3]} for r in rows}
 
+    def stabilities(self, user_id: str, card_ids: list[str]) -> dict[str, tuple[int, float]]:
+        """``{card_id: (state, stability_days)}`` for these cards' FSRS state.
+
+        What the synthesis unlock rule reads: "in Review, with stability of at least N
+        days". Cards never graded are absent.
+        """
+        if not card_ids:
+            return {}
+        with Session(self.engine) as session:
+            rows = session.exec(
+                select(Progress.question_id, Progress.state, Progress.card_json)
+                .where(Progress.user_id == user_id, Progress.question_id.in_(card_ids))
+            ).all()
+        return {qid: (int(state), float((card or {}).get("stability") or 0.0))
+                for qid, state, card in rows}
+
     def stats(self, user_id: str, now: datetime | None = None) -> list[dict]:
         now = now or _now()
         scheduler, _ = self._schedulers(user_id)
@@ -239,8 +255,14 @@ class ReviewStore:
         *,
         meta: dict[str, str] | None = None,
         now: datetime | None = None,
+        source: str = "direct",
     ) -> dict:
-        """Grade a card (1–4), advance its FSRS schedule, and return the new state."""
+        """Grade a card (1–4), advance its FSRS schedule, and return the new state.
+
+        ``source`` says where the grade came from (``reviews.source``): ``direct`` when
+        the owner graded this card, ``from_synthesis`` / ``from_probe`` when a synthesis
+        checklist derived it for an atom (docs/REWORK.md § 6.2).
+        """
         if rating not in RATING_NAMES:
             raise ValueError("rating must be 1 (Again), 2 (Hard), 3 (Good) or 4 (Easy)")
         now = now or _now()
@@ -278,7 +300,8 @@ class ReviewStore:
             p.question_text = meta.get("question_text", p.question_text)
 
             session.add(Review(user_id=user_id, question_id=question_id,
-                               rating=rating, reviewed_at=now.timestamp()))
+                               rating=rating, reviewed_at=now.timestamp(),
+                               source=source))
             result = _to_dict(p, scheduler, now)
             session.commit()
             return result

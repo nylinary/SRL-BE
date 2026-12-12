@@ -15,7 +15,11 @@ What the shapes follow (§ 6 of the journal), so a reader does not have to infer
   atom, which is how a ``detail`` fact the pipeline chose not to card stops being
   invisible (Р27), and how a checklist point without an atom is flagged (Р24);
 - an **atom** is graded with the ordinary ``POST /api/reviews`` (1–4, FSRS). What is
-  new here is only *which* atom comes next — ``POST /api/study/next``.
+  new here is only *which* atom comes next — ``POST /api/study/next``;
+- a **synthesis** card is never graded 1–4 by hand: its checklist is
+  (``POST /api/study/synthesis/{id}/grade``, four outcomes per point), and a "forgot the
+  point exists" outcome is followed by a probe of the atom
+  (``POST /api/study/probe/{event_id}``). The mechanics are ``gitbook/synthesis.py``.
 """
 
 from __future__ import annotations
@@ -42,6 +46,7 @@ from gitbook.knowledge_store import (
 )
 from gitbook.models import Card, User
 from gitbook.study import StudyPlanner
+from gitbook.synthesis import SynthesisError, SynthesisService
 
 # A source is read whole by several steps (plan, split); past this it stops being "a
 # topic's material" and starts being a book, which the plan step was not designed for.
@@ -61,6 +66,20 @@ class FromCardIn(BaseModel):
 
 class FromReadingIn(BaseModel):
     item_id: str
+
+
+class PointOutcome(BaseModel):
+    point_id: str
+    outcome: str        # good | weak | no_answer | no_structure
+
+
+class GradeIn(BaseModel):
+    outcomes: list[PointOutcome]
+    easy: bool = False  # a perfect checklist the owner found easy → Easy instead of Good
+
+
+class ProbeIn(BaseModel):
+    passed: bool
 
 
 class NextIn(BaseModel):
@@ -85,7 +104,8 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
     passages = PassageRepository(engine)
     graph = GraphRepository(engine)
     jobs = JobRepository(engine)
-    planner = StudyPlanner(engine, store, settings)
+    synthesis = SynthesisService(engine, store, settings)
+    planner = StudyPlanner(engine, store, settings, synthesis)
     router = APIRouter()
 
     # ------------------------------------------------------------- serialisers
@@ -339,6 +359,10 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
             points = list(session.exec(select(CardPoint).where(
                 CardPoint.card_id == synth.id).order_by(CardPoint.position)).all()) \
                 if synth else []
+            toc = session.exec(select(Card).where(
+                Card.user_id == user.id, Card.kind == "toc",
+                Card.topic_id == topic.id, Card.archived == False)).first()  # noqa: E712
+        unlock = synthesis.unlock_states(user.id).get(synth.id) if synth else None
 
         atoms_by: dict[str, list[dict]] = {}
         for card in atoms:
@@ -375,13 +399,16 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
             "synthesis": None if synth is None else {
                 "card_id": synth.id,
                 "question_text": doc_to_text(synth.question),
-                "unlocked": synth.unlocked_at is None or synth.unlocked_at <= time.time(),
+                "unlocked": bool(unlock and unlock.unlocked),
+                "unlock": unlock.as_dict(settings.synthesis_unlock_share) if unlock else None,
                 "points": [{
                     "id": p.id, "label": p.label, "fact_id": p.fact_id,
                     "has_live_atom": p.fact_id in live_atom,   # Р24
                     "miss_streak": p.miss_streak, "last_outcome": p.last_outcome,
                 } for p in points],
             },
+            "toc": None if toc is None else {
+                "card_id": toc.id, "question_text": doc_to_text(toc.question)},
         }
 
     # ------------------------------------------------------------------- atoms
@@ -434,7 +461,7 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
         if choice.atom is None:
             return out
         card = cards.get(user.id, choice.atom.id)
-        out["card"] = {**atom_card(card, user.id), **origin(user.id, card)}
+        out["card"] = study_card(user.id, card)
         if choice.reason == "new" and card.topic_id and not topic_started(user.id, card):
             topic = topics.get(user.id, card.topic_id)
             if topic is not None:
@@ -444,6 +471,50 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
                                  for p in passages.list_for_topic(user.id, topic.id)],
                 }
         return out
+
+    def study_card(user_id: str, card: Card) -> dict:
+        """A card for the study screen. A synthesis card brings its checklist."""
+        body = {**atom_card(card, user_id), **origin(user_id, card)}
+        if card.kind == "synthesis":
+            live = synthesis.live_atoms(user_id, [p.fact_id for p in
+                                                  synthesis.points(card.id)])
+            body["checklist"] = [{"point_id": p.id, "label": p.label,
+                                  "has_live_atom": bool(live.get(p.fact_id))}
+                                 for p in synthesis.points(card.id)]
+        return body
+
+    @router.post("/api/study/synthesis/{card_id}/grade")
+    def grade_synthesis(card_id: str, body: GradeIn, user: User = Depends(get_current_user)):
+        """Grade a synthesis card by its checklist — every point, one outcome each.
+
+        Returns the synthesis card's own grade and new progress, what each outcome did
+        to the point's atoms, the **probes** to show now (a ``no_structure`` point with
+        an atom: show ``probe.card``, then post the answer to ``/api/study/probe``), and
+        the toc card if a point has just been forgotten ``TOC_MISS_STREAK`` times running.
+        """
+        outcomes: dict[str, str] = {}
+        for row in body.outcomes:
+            if row.point_id in outcomes:
+                raise HTTPException(status_code=400, detail="a point is graded twice")
+            outcomes[row.point_id] = row.outcome
+        try:
+            result = synthesis.grade(user.id, card_id, outcomes, easy=body.easy)
+        except SynthesisError as error:
+            raise HTTPException(status_code=error.status, detail=str(error)) from error
+        for point in result["points"]:
+            if point["probe"]:
+                probe_card = cards.get(user.id, point["probe"]["card_id"])
+                point["probe"]["card"] = atom_card(probe_card, user.id)
+        return result
+
+    @router.post("/api/study/probe/{event_id}")
+    def answer_probe(event_id: int, body: ProbeIn, user: User = Depends(get_current_user)):
+        """After "forgot the point exists": did the owner know the atom once reminded?
+        Not answered → the atom gets ``Again`` (``source=from_probe``)."""
+        try:
+            return synthesis.probe(user.id, event_id, body.passed)
+        except SynthesisError as error:
+            raise HTTPException(status_code=error.status, detail=str(error)) from error
 
     def topic_started(user_id: str, card: Card) -> bool:
         """Has any atom of this card's topic been graded? Until then, show the text."""

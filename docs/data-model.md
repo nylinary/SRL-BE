@@ -45,7 +45,7 @@ Rework columns, all indexed:
 | `topic_id` | set on `synthesis`/`toc` cards — the topic the card covers |
 | `fact_id` | set on `atomic` cards — the single fact the card asks about |
 | `edge_id` | set on `bridge` cards — the `topic_edges` link the card was built from |
-| `unlocked_at` | epoch, nullable. A derived card appears only once its prerequisite is learnt; `NULL` = available now |
+| `unlocked_at` | epoch, nullable, read **per kind** (Р38): on `atomic`/`legacy` cards `NULL` = available now; on `synthesis`/`toc` (and `bridge`) cards `NULL` = **locked**, stamped the moment the card opens and never cleared — see [spaced-repetition.md](spaced-repetition.md#synthesis-cards-the-checklist) |
 | `archived` | superseded cards are archived, never deleted — their review history is training data for the optimizer |
 
 Exactly one of `topic_id`/`fact_id`/`edge_id` is set, depending on `kind`. These are plain

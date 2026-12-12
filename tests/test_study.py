@@ -147,6 +147,8 @@ SETTINGS = SimpleNamespace(
     job_stale_seconds=900, job_poll_seconds=0.01, llm_provider="handoff",
     llm_handoff_dir=str(handoff_dir), embeddings_provider="hash",
     embeddings_model="", ai_configured=True,
+    synthesis_unlock_share=0.8, synthesis_unlock_stability=3.0,
+    synthesis_again_share=0.3, toc_miss_streak=3,
 )
 
 SHARED = "Декоратор возвращает новую функцию"
@@ -170,6 +172,7 @@ ANSWERS = {
         {"card_index": 0, "ok": True, "problems": [], "fixed_question": "", "fixed_answer": ""},
         {"card_index": 1, "ok": True, "problems": [], "fixed_question": "", "fixed_answer": ""}]},
     "judge": {"same": False, "reason": "разное"},
+    "dedupe": {"groups": []},
 }
 
 

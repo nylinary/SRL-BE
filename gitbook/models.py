@@ -98,7 +98,10 @@ class Card(SQLModel, table=True):
     topic_id: str | None = Field(default=None, sa_column=_ref("topics.id", nullable=True))
     fact_id: str | None = Field(default=None, sa_column=_ref("facts.id", nullable=True))
     edge_id: str | None = Field(default=None, sa_column=_ref("topic_edges.id", nullable=True))
-    # Derived cards appear only once their prerequisite is learnt; null = available.
+    # When the card became available. Read per kind (Р38 in docs/REWORK.md):
+    # - atomic / legacy: no lock — null means available now;
+    # - synthesis / toc (/ bridge, stage 5): null means **locked**; stamped the moment
+    #   the card opens and never cleared (gitbook/synthesis.py).
     unlocked_at: float | None = Field(default=None, index=True)
     # Superseded cards are archived, never deleted: their review history is training
     # data for the FSRS optimiser.

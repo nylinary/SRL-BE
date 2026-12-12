@@ -44,7 +44,7 @@ from gitbook.knowledge_store import (  # noqa: E402
 )
 from gitbook.migrate import upgrade_to_head  # noqa: E402
 from gitbook.models import Card, make_engine  # noqa: E402
-from pipeline.steps import Context, ingest_text, run_source  # noqa: E402
+from pipeline.steps import Context, dedupe_cards, ingest_text, run_source  # noqa: E402
 
 URL = os.environ.get(
     "TEST_DATABASE_URL", f"postgresql://{getpass.getuser()}@127.0.0.1:5432/qt_test"
@@ -132,6 +132,7 @@ ANSWERS = {
         ],
     },
     "judge": {"same": True, "reason": "одно и то же утверждение"},
+    "dedupe": {"groups": []},
 }
 
 
@@ -565,10 +566,58 @@ check("and does not un-archive or re-archive anything",
       len([c for c in ctx.cards.for_topic(USER, managers.id, kind="atomic")
            if c.archived]) == 1)
 
+print("cards across a whole material are compared once (Р23)")
+check("a finished run compared its cards", "dedupe" in again.calls or
+      JobRepository(engine).has_done(USER, "dedupe", "source_id", source.id))
+calls_before = list(again.calls)
+run_source(make_context(again), source)
+check("and does not compare them again", again.calls.count("dedupe")
+      == calls_before.count("dedupe"))
+check("the run that was still waiting did not compare yet", "dedupe" not in withheld.calls,
+      str(withheld.calls))
+
+# Two facts each taught by one card, the second card a duplicate across topics, and a
+# checklist point on the second fact: the duplicate goes, the point must not be orphaned.
+dtopic = ctx.topics.create(USER, title="Контекстные менеджеры")
+dother = ctx.topics.create(USER, title="ContextDecorator")
+keep_fact = ctx.facts.create(USER, statement="Экземпляр применяют со скобками",
+                             topic_ids=[dtopic.id], embedding=[1.0] + [0.0] * 383)
+gone_fact = ctx.facts.create(USER, statement="Класс применяют как @atomic()",
+                             topic_ids=[dother.id], embedding=[0.0, 1.0] + [0.0] * 382)
+keep_card = ctx.cards.create(USER, {"kind": "atomic", "topic_id": dtopic.id,
+                                    "fact_id": keep_fact.id})
+gone_card = ctx.cards.create(USER, {"kind": "atomic", "topic_id": dother.id,
+                                    "fact_id": gone_fact.id})
+dsynth = ctx.cards.create(USER, {"kind": "synthesis", "topic_id": dother.id})
+with Session(engine) as session:
+    session.add(CardPoint(id="dedupe-point", card_id=dsynth.id, fact_id=gone_fact.id,
+                          label="форма применения"))
+    session.commit()
+judged = StubProvider(overrides={"dedupe": {"groups": [
+    {"card_indexes": [0, 1], "keep_index": 0, "reason": "одно и то же"},
+    {"card_indexes": [0, 7], "keep_index": 7, "reason": "индекс выдуман"},
+]}})
+counts = dedupe_cards(make_context(judged), source, [dtopic, dother])
+check("the duplicate is archived, the kept card is not",
+      ctx.cards.get(USER, gone_card.id).archived and not ctx.cards.get(USER, keep_card.id).archived)
+check("an invented index is ignored", counts == {"groups": 1, "archived": 1, "merged_facts": 1},
+      str(counts))
+with Session(engine) as session:
+    point = session.get(CardPoint, "dedupe-point")
+check("the checklist point now stands for the kept fact, same id",
+      point.fact_id == keep_fact.id)
+check("the kept fact joins the dropped fact's topic",
+      sorted(ctx.facts.topic_ids_of(keep_fact.id)) == sorted([dtopic.id, dother.id]))
+check("the dropped fact leaves its topics and loses its vector",
+      ctx.facts.topic_ids_of(gone_fact.id) == []
+      and ctx.facts.get(USER, gone_fact.id).embedding is None)
+check("…but stays, as the provenance of its archived card",
+      ctx.cards.get(USER, gone_card.id).fact_id == gone_fact.id)
+
 print("the run log")
 summary = JobRepository(engine).summary(USER)
 check("every step appears in the log",
-      {"plan", "reuse", "split", "facts", "cards", "critic", "synthesis"}
+      {"plan", "reuse", "split", "facts", "cards", "critic", "synthesis", "dedupe"}
       <= set(summary), str(sorted(summary)))
 check("the log holds both outcomes of the facts step",
       {"waiting", "done"} <= set(summary["facts"]), str(summary["facts"]))

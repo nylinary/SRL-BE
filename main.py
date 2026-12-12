@@ -432,6 +432,11 @@ def record_review(req: ReviewRequest, user: User = Depends(get_current_user)):
     card = cards.get(user.id, req.question_id)
     if card is None:
         raise HTTPException(status_code=404, detail="Card not found")
+    if card.kind == "synthesis":
+        # A synthesis card is graded by its checklist, which also grades its atoms;
+        # a bare 1–4 here would skip all of that (docs/REWORK.md § 6.2).
+        raise HTTPException(status_code=409, detail="Grade a synthesis card through its "
+                            "checklist: POST /api/study/synthesis/{id}/grade")
     progress = store.record(user.id, req.question_id, req.rating, meta=_meta(card))
     return {"progress": progress}
 

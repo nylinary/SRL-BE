@@ -45,10 +45,54 @@ Only `kind='atomic'`, unarchived, unlocked cards are in this pool. The old picke
 (`POST /api/questions/random`) keeps serving the **legacy** cards only, so the old screen
 neither leaks atoms past the daily limit nor schedules archived cards.
 
-Synthesis, bridge and table-of-contents cards join the pool in stages 4–5 through their
-own unlock rules; the checklist grading of a synthesis card writes derived grades into
-atoms with `reviews.source` = `from_synthesis` / `from_probe`, which the optimizer must
-be able to leave out.
+Open **synthesis** and **table-of-contents** cards are in the pool too. They are never
+"new": a synthesis card is due from the moment it opens, a toc card from the moment it is
+made, and FSRS schedules both from their first grade on — so they come through the due
+queue and the daily new-atom limit does not hold them back. Bridge cards (stage 5) will
+join the same way.
+
+## Synthesis cards: the checklist
+
+`gitbook/synthesis.py`, [REWORK.md § 6.2](REWORK.md). A synthesis card asks for a whole
+topic and is graded **point by point**, one of four outcomes per point of its checklist:
+
+| Outcome | What happens to the point's atoms | Adds to the synthesis score |
+|---|---|---|
+| `good` — told it well | nothing | 1 |
+| `weak` — told it badly | `Hard`, `source=from_synthesis` | 0.5 |
+| `no_answer` — knew the point, not the answer | `Again`, `source=from_synthesis` | 0 |
+| `no_structure` — forgot the point exists | not now: the atom's own question is shown as a **probe**. Answered → nothing; not answered → `Again`, `source=from_probe` | 0, and the point's `miss_streak` + 1 |
+
+- A point's atoms are **every** live atomic card of its fact; a derived grade goes to all
+  of them (Р36).
+- The synthesis card's own grade: `score = (good + 0.5·weak) / points`. A full score is
+  `Good` (`Easy` if the owner says so); misses (`no_answer` + `no_structure`) above
+  `SYNTHESIS_AGAIN_SHARE` (0.3) of the points are `Again`; anything else `Hard`. It is
+  recorded as a `direct` grade. A synthesis card cannot be graded 1–4 directly
+  (`POST /api/reviews` answers `409`).
+- Recalled points are **not** written to their atoms as `Good`: one big card would pump
+  a dozen atoms' intervals and teach the optimizer a process that did not happen.
+- A point whose fact has **no** live atom (Р24, Р37) counts for the score, reaches no
+  atom and shows no probe; its streak still counts.
+
+**When it opens.** At least `SYNTHESIS_UNLOCK_SHARE` (0.8) of the points that have atoms
+are learnt — every live atom of the fact in FSRS `Review` with stability of at least
+`SYNTHESIS_UNLOCK_STABILITY` (3) days — and every subtopic's synthesis card is passed
+(in `Review`). Points without atoms are left out of the share; a card none of whose
+points has an atom opens at once, being the only card that teaches those facts (Р37).
+Opening stamps `cards.unlocked_at`, and an open card never locks again: when its atoms
+lapse it is simply graded worse (Р38).
+
+**The table-of-contents card.** When a point is forgotten-to-exist `TOC_MISS_STREAK` (3)
+times running, the gap is the topic's structure, not one fact. A `kind='toc'` card
+"Name the N aspects of X" is made from the checklist labels (no LLM), opens at once and
+lives under FSRS on its own; the topic's streaks start over. One per topic: a later
+streak refreshes its list and keeps its history.
+
+**Open question for the optimizer.** Derived grades (`from_synthesis`, `from_probe`) are
+in `reviews` with their source and the optimizer currently trains on them like any
+other. They are real recall evidence about the atom, but given in a different setting;
+whether to drop them is decided when there is enough data to compare (REWORK.md § 11f).
 
 ## Per-user weights
 
@@ -78,4 +122,5 @@ returns `501`. On Linux, torch is pinned to the CPU-only wheel (see `pyproject.t
 
 `FSRS_RETENTION` (target recall probability, 0.8–0.97) · `FSRS_MAX_INTERVAL` ·
 `FSRS_ENABLE_FUZZ` · `FSRS_PARAMETERS` (optional starting weights; a trained per-user set
-takes precedence) · `DAILY_NEW_ATOMS` · `LEARN_AHEAD_MINUTES`. See [deployment.md](deployment.md).
+takes precedence) · `DAILY_NEW_ATOMS` · `LEARN_AHEAD_MINUTES` · `SYNTHESIS_UNLOCK_SHARE` ·
+`SYNTHESIS_UNLOCK_STABILITY` · `SYNTHESIS_AGAIN_SHARE` · `TOC_MISS_STREAK`. See [deployment.md](deployment.md).
