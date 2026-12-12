@@ -82,7 +82,7 @@ answers outstanding; moves on by itself once one appears) | `failed`. `last_pass
 `{ran:{step:n}, skipped:{step:n}, errors:[…], waiting, calls, usd, usd_estimated, seconds,
 provider}`. `waiting_on` is a count.
 
-**`produced`**: `{topics, passages, facts, atoms, atoms_archived, synthesis, lists}` — what this
+**`produced`**: `{topics, passages, facts, atoms, atoms_archived, synthesis, lists, bridges}` — what this
 source has turned into so far. Topics are counted where the source created them; a topic
 reused from another source counts there.
 
@@ -90,8 +90,9 @@ reused from another source counts there.
 
 | Method | Path | Auth | Notes |
 |--------|------|:---:|-------|
-| GET | `/api/topics` | 🔐 | Every topic → `{topics:[{id, title, scope, parents[], source_id, position, facts, core_facts, atoms, new, due, learned, synthesis_card_id}]}`. `parents` are `part_of` targets; `learned` = atoms in FSRS `Review` state |
-| GET | `/api/topics/{id}` | 🔐 | The topic page: `parents[]`/`children[]` (`{id,title}`), `passages[]` (`{id, position, heading, text, html}`, in order — the topic's text), `facts[]` and `synthesis` (below) |
+| GET | `/api/topics` | 🔐 | Every topic → `{topics:[{id, title, scope, parents[], source_id, position, facts, core_facts, atoms, new, due, learned, synthesis_card_id, progress}]}`. `parents` are `part_of` targets; `learned` = atoms in FSRS `Review` state; `progress` below |
+| GET | `/api/topics/{id}` | 🔐 | The topic page: `parents[]`/`children[]` (`{id,title}`), `passages[]` (`{id, position, heading, text, html}`, in order — the topic's text), `facts[]`, `synthesis`, `progress` and `related` (below) |
+| GET | `/api/graph` | 🔐 | The knowledge map → `{nodes:[{id, title, source_id, progress, facts, known}], edges:[{id, from, to, kind, weight, signals, bridges}], min_weight}`. `part_of` and `prerequisite` edges always; `related` ones from `?min_weight=` up (default `GRAPH_MIN_WEIGHT`, 0.3). `bridges` = live bridge cards on the edge |
 | GET | `/api/atoms/{id}` | 🔐 | One atom (or `list` card) as the study screen shows it (below). `404` for any other kind |
 
 A **fact** on the topic page: `{id, statement, importance, passage_id, topics, atoms[],
@@ -108,16 +109,27 @@ whose fact has no atom to fall back on (Р24). `unlock` is `{unlocked, points,
 points_with_atom, points_learnt, share, needed_share, children_pending[]}` — how far the
 card is from opening. `toc` is `null` or `{card_id, question_text}`.
 
+**`progress`** (topic page, `/api/graph` nodes): `{progress, facts, known}` — `progress`
+is 0..1, the weighted mean current recall of the facts of the topic **and its
+subtopics** (core facts count twice; a fact with no live card is left out), or `null`
+while nothing is taught yet; `facts` is how many were counted, `known` how many are at
+recall ≥ 0.9 now. It is live (cached 60 s) and falls when nothing is reviewed. The
+topic list carries the number alone. Rules: [spaced-repetition.md](spaced-repetition.md#topic-progress).
+
+**`related`** (topic page): `[{edge_id, topic_id, title, weight, signals, bridges:[{card_id,
+question_text, unlocked}]}]`, strongest first, from `GRAPH_MIN_WEIGHT` up. `signals` is
+what the weight was made of: `{shared, shared_facts, cosine, llm, reason, weights}`.
+
 ### Study
 
 | Method | Path | Auth | Notes |
 |--------|------|:---:|-------|
-| POST | `/api/study/next` | 🔐 | Body `{topic_id?, exclude[], tz_offset_minutes}` → `{reason, card, intro, counts}`. Grade an atom or toc card with `POST /api/reviews`, a synthesis card with the endpoint below |
+| POST | `/api/study/next` | 🔐 | Body `{topic_id?, exclude[], tz_offset_minutes}` → `{reason, card, intro, counts}`. Grade an atom, list, toc or bridge card with `POST /api/reviews` (a bridge still locked → `409`), a synthesis card with the endpoint below |
 | POST | `/api/study/synthesis/{card_id}/grade` | 🔐 | Body `{outcomes:[{point_id, outcome}], easy?}` — every point exactly once, `outcome` ∈ `good`·`weak`·`no_answer`·`no_structure`. → `{card_id, rating, score, progress, points[], toc}`. `400` incomplete/unknown · `404` not a synthesis card of yours · `409` still locked |
 | POST | `/api/study/probe/{event_id}` | 🔐 | Body `{passed}` — the answer to a probe → `{event_id, passed, atoms_graded[]}`. `409` if that event is not `no_structure` or is already answered |
 
 - `topic_id` limits the pool to that topic **and its subtopics** (`part_of`, cycle-safe);
-  `404` if unknown.
+  a bridge card is in when **either** of its topics is. `404` if unknown.
 - `exclude` — the card on screen. `tz_offset_minutes` — minutes **east** of UTC (Moscow
   `180`; that is `-new Date().getTimezoneOffset()`), so the daily limit counts the
   owner's calendar day.
@@ -131,6 +143,8 @@ card is from opening. `toc` is `null` or `{card_id, question_text}`.
 - `counts`: `{due, new_available, new_today, new_limit, new_left, next_due_at}`.
 - A synthesis `card` (`kind:"synthesis"`) also has `checklist: [{point_id, label,
   has_live_atom}]` — the points to grade.
+- A bridge `card` (`kind:"bridge"`) also has `bridge: {edge_id, weight, topics:[{id,
+  title}]}` — the two topics it connects.
 
 Grading a synthesis card returns, per point, `{point_id, label, outcome, atoms_graded:
 [{card_id, rating}], probe, has_live_atom}`. `probe` is `null` or `{event_id, card_id,

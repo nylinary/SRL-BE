@@ -142,6 +142,26 @@ class ReviewStore:
         return {qid: (int(state), float((card or {}).get("stability") or 0.0))
                 for qid, state, card in rows}
 
+    def retrievabilities(self, user_id: str, card_ids: list[str],
+                         now: datetime | None = None) -> dict[str, float]:
+        """``{card_id: R}`` — FSRS's predicted recall right now. Ungraded cards are absent.
+
+        What topic progress is made of (``gitbook/graph.py``): it is the one number that
+        falls by itself when nothing is reviewed, which a count of learnt cards does not.
+        """
+        if not card_ids:
+            return {}
+        now = now or _now()
+        scheduler, _ = self._schedulers(user_id)
+        with Session(self.engine) as session:
+            rows = session.exec(
+                select(Progress.question_id, Progress.card_json)
+                .where(Progress.user_id == user_id, Progress.question_id.in_(card_ids))
+            ).all()
+        return {qid: float(scheduler.get_card_retrievability(Card.from_dict(card),
+                                                              current_datetime=now))
+                for qid, card in rows if card}
+
     def stats(self, user_id: str, now: datetime | None = None) -> list[dict]:
         now = now or _now()
         scheduler, _ = self._schedulers(user_id)

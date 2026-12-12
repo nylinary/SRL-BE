@@ -28,7 +28,9 @@ The pool is atoms plus every **open** synthesis and table-of-contents card (stag
 ``gitbook/synthesis.py``). Those are never "new": a synthesis card is due from the moment
 it opens (``unlocked_at``), a toc card from the moment it is made, and from their first
 grade on FSRS schedules them like any card — so they come through the due queue and the
-daily new-atom limit does not apply to them. Bridge cards join in stage 5 the same way.
+daily new-atom limit does not apply to them. **Bridge** cards (stage 5,
+``gitbook/graph.py``) join the same way once both of their topics are started; a
+topic-scoped session includes a bridge when either of its topics is in scope.
 """
 
 from __future__ import annotations
@@ -64,6 +66,7 @@ class Atom:
     position: float = 0.0
     created_at: float = 0.0
     kind: str = "atomic"
+    other_topic_id: str | None = None   # a bridge card's second topic
 
 
 @dataclass
@@ -176,7 +179,7 @@ def _spread(queue: list[Atom], last_passage: str | None, exclude) -> Atom:
 class StudyPlanner:
     """Loads what :func:`choose` needs from the database, for one owner."""
 
-    def __init__(self, engine, store, settings, synthesis=None) -> None:
+    def __init__(self, engine, store, settings, synthesis=None, graph=None) -> None:
         self.engine = engine
         self.store = store
         self.settings = settings
@@ -184,7 +187,12 @@ class StudyPlanner:
             from .synthesis import SynthesisService
 
             synthesis = SynthesisService(engine, store, settings)
+        if graph is None:
+            from .graph import GraphService
+
+            graph = GraphService(engine, store, settings)
         self.synthesis = synthesis
+        self.graph = graph
 
     def atoms(self, user_id: str, *, now: float) -> list[Atom]:
         """Live, unlocked atomic cards with their passage — the whole pool."""
@@ -210,21 +218,30 @@ class StudyPlanner:
                      kind=r[6]) for r in rows]
 
     def opened(self, user_id: str, *, now: float) -> list[tuple[Atom, float]]:
-        """Open synthesis and toc cards, each with the moment it opened."""
+        """Open synthesis, toc and bridge cards, each with the moment it opened."""
         with Session(self.engine) as session:
             rows = session.exec(
                 select(Card.id, Card.topic_id, Card.kind, Card.position,
-                       Card.created_at, Card.unlocked_at)
+                       Card.created_at, Card.unlocked_at, TopicEdge.from_topic_id,
+                       TopicEdge.to_topic_id)
+                .select_from(Card)
+                .outerjoin(TopicEdge, TopicEdge.id == Card.edge_id)
                 .where(
                     Card.user_id == user_id,
-                    Card.kind.in_(("synthesis", "toc")),
+                    Card.kind.in_(("synthesis", "toc", "bridge")),
                     Card.archived == False,  # noqa: E712 - SQL, not Python
                     Card.unlocked_at.isnot(None), Card.unlocked_at <= now,
                 )
             ).all()
-        return [(Atom(id=r[0], topic_id=r[1], passage_id=None, kind=r[2],
-                      position=float(r[3] or 0.0), created_at=float(r[4] or 0.0)),
-                 float(r[5])) for r in rows]
+        out = []
+        for r in rows:
+            other = None
+            if r[2] == "bridge":
+                other = r[7] if r[6] == r[1] else r[6]
+            out.append((Atom(id=r[0], topic_id=r[1], passage_id=None, kind=r[2],
+                             position=float(r[3] or 0.0), created_at=float(r[4] or 0.0),
+                             other_topic_id=other), float(r[5])))
+        return out
 
     def introduced_since(self, user_id: str, since: float, atom_ids: set[str]) -> int:
         """Atoms whose very first grade is after ``since`` — today's new atoms."""
@@ -270,6 +287,7 @@ class StudyPlanner:
 
         now = time.time() if now is None else now
         self.synthesis.refresh_unlocks(user_id, now)
+        self.graph.refresh_unlocks(user_id, now)
         everything = self.atoms(user_id, now=now)
         schedules = self.store.schedules(user_id)
 
@@ -280,15 +298,16 @@ class StudyPlanner:
         blocked = {needs for needs, needed in self.prerequisites(user_id)
                    if needed in has_new and needs != needed}
 
-        # Open synthesis/toc cards are due from the moment they opened until FSRS has a
+        # Open synthesis/toc/bridge cards are due from the moment they opened until FSRS has a
         # schedule of its own for them.
         pool_schedules = dict(schedules)
         for card, opened_at in self.opened(user_id, now=now):
             everything.append(card)
             pool_schedules.setdefault(card.id, {"due": opened_at, "state": 0, "reps": 0})
 
-        pool = everything if scope is None else [a for a in everything
-                                                 if a.topic_id in scope]
+        pool = everything if scope is None else [
+            a for a in everything
+            if a.topic_id in scope or (a.other_topic_id and a.other_topic_id in scope)]
         last = self.last_graded(user_id)
         last_passage = next((a.passage_id for a in everything if a.id == last), None)
         new_today = self.introduced_since(

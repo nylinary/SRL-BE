@@ -48,6 +48,7 @@ backend/
 │   ├── store.py           # ReviewStore: per-user FSRS state + scheduler cache
 │   ├── study.py           # the atom picker: due, daily new limit, siblings, order
 │   ├── synthesis.py       # synthesis cards: unlock, checklist grading, probes, toc
+│   ├── graph.py           # edge weight, bridge unlocks, topic progress roll-up
 │   ├── optimizer.py       # OptimizerService: per-user weight training
 │   ├── render.py          # GitBook markdown → HTML (used only by /asset-era content)
 │   └── source.py          # GitLab asset proxy (backs /asset)

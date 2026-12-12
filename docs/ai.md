@@ -48,6 +48,8 @@ sites.
 | `critic` | is this card faithful, unambiguous, hint-free? | medium |
 | `lists` | uncarded detail facts → one enumeration card per list (step 7b, Р27) | strong |
 | `dedupe` | do two cards of one material test the same thing? (step 8b, Р23) | medium |
+| `link` | how related is each candidate pair of topics? (step 9) | cheap |
+| `bridge` | two strongly related topics → 1–2 cards that need both (step 9) | strong |
 | `judge` | same topic / same fact? (only the grey zone) | cheap |
 | `moderation` | classify an upload before anything is generated | cheap |
 

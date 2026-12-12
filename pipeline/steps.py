@@ -31,7 +31,8 @@ from sqlmodel import Session, select
 from ai import (AnswerPending, LlmError, LlmProvider, cosine, get_embedder,
                 get_llm)
 from content import CardRepository, doc_to_markdown, doc_to_text, markdown_to_doc
-from gitbook.knowledge import CardPoint, Fact, FactTopic, Passage, Topic
+from gitbook.graph import jaccard, link_weight, ordered, setting
+from gitbook.knowledge import CardPoint, Fact, FactTopic, Passage, Topic, TopicEdge
 from gitbook.knowledge_store import (
     SIMILARITY_REUSE,
     FactRepository,
@@ -45,10 +46,12 @@ from gitbook.models import Card, make_engine
 
 from . import prompts
 from .schemas import (
+    BridgeCards,
     CriticReport,
     CardSet,
     DuplicateReport,
     ListCards,
+    LinkReport,
     FactList,
     PassageSplit,
     SameThing,
@@ -757,6 +760,157 @@ def _merge_fact(ctx: Context, gone: str, into: str) -> bool:
     return True
 
 
+# ------------------------------------------------------------------- step 9: link
+
+
+# How many facts of a topic the judge sees next to its title and scope: enough to tell
+# what the topic is about, few enough that fifteen pairs still make a short prompt.
+LINK_FACTS_SHOWN = 6
+
+
+def link_topics(ctx: Context, source, topics: list[Topic]) -> dict[str, int]:
+    """Step 9 — ``related`` edges between this material's topics and every other topic.
+
+    Candidates come from the two cheap signals: topics sharing a fact, and the nearest
+    ``LINK_CANDIDATES`` topics by vector above ``LINK_MIN_COSINE``. The LLM judges all
+    candidate pairs in **one** call, and the weight is the three signals together
+    (``gitbook/graph.py`` has the formula; § 6.3, Р42). Every judged pair is stored,
+    weak ones too, with its signals: the map filters by weight, and a weight nobody can
+    trace is a weight nobody can tune.
+
+    A pair already joined by ``part_of`` is not a candidate: a subtopic is related to
+    its parent by construction, and its synthesis card already ties them together.
+    Re-running is idempotent — the edge is upserted, and a topic reused by a later
+    material is judged again with the facts it has gained.
+    """
+    s = ctx.settings
+    candidates = setting(s, "link_candidates")
+    min_cosine = setting(s, "link_min_cosine")
+    bridge_at = setting(s, "bridge_min_weight")
+    everyone = {t.id: t for t in ctx.topics.list(ctx.user_id)}
+    with Session(ctx.engine) as session:
+        rows = session.exec(
+            select(FactTopic.topic_id, Fact.id, Fact.statement, Fact.importance,
+                   Fact.created_at)
+            .join(Fact, Fact.id == FactTopic.fact_id)
+            .where(Fact.user_id == ctx.user_id)).all()
+        nested = {ordered(a, b) for a, b in session.exec(
+            select(TopicEdge.from_topic_id, TopicEdge.to_topic_id).where(
+                TopicEdge.user_id == ctx.user_id, TopicEdge.kind == "part_of")).all()}
+    facts_of: dict[str, set[str]] = {}
+    shown: dict[str, list[tuple]] = {}
+    for topic_id, fact_id, statement, importance, created in rows:
+        facts_of.setdefault(topic_id, set()).add(fact_id)
+        shown.setdefault(topic_id, []).append((importance != "core", created, statement))
+
+    pairs: set[tuple[str, str]] = set()
+    for topic in topics:
+        for other in ctx.graph.shared_fact_counts(ctx.user_id, topic.id):
+            pairs.add(ordered(topic.id, other))
+        embedding = everyone[topic.id].embedding if topic.id in everyone else None
+        if embedding is None:
+            continue
+        for other, _ in ctx.topics.find_similar(
+                ctx.user_id, list(embedding), limit=candidates + 1,
+                min_similarity=min_cosine):
+            if other.id != topic.id:
+                pairs.add(ordered(topic.id, other.id))
+    pairs = sorted(p for p in pairs - nested if p[0] in everyone and p[1] in everyone)
+    counts = {"pairs": len(pairs), "strong": 0, "weak": 0, "bridge_weight": 0}
+    if not pairs:
+        return counts
+
+    def vector(topic_id):
+        v = everyone[topic_id].embedding
+        return None if v is None else list(v)
+
+    involved = sorted({t for p in pairs for t in p},
+                      key=lambda t: (everyone[t].position, everyone[t].title, t))
+    label = {t: f"T{n}" for n, t in enumerate(involved)}
+    lines = ["### Topics"]
+    for t in involved:
+        topic = everyone[t]
+        facts = [x[2] for x in sorted(shown.get(t, []))[:LINK_FACTS_SHOWN]]
+        lines.append(f"\n{label[t]}: {topic.title}\n  scope: {topic.scope}")
+        lines.extend(f"  - {f}" for f in facts)
+    lines.append("\n### Pairs")
+    lines.extend(f"[{i}] {label[a]} — {label[b]}" for i, (a, b) in enumerate(pairs))
+    report = ctx.llm.ask("link", LinkReport, prompts.link(source.title),
+                         source="\n".join(lines))
+    verdicts = {v.pair_index: v for v in report.verdicts if 0 <= v.pair_index < len(pairs)}
+
+    for i, (a, b) in enumerate(pairs):
+        va, vb = vector(a), vector(b)
+        cos = round(cosine(va, vb), 4) if va is not None and vb is not None else 0.0
+        shared_n = len(facts_of.get(a, set()) & facts_of.get(b, set()))
+        shared = round(jaccard(facts_of.get(a, set()), facts_of.get(b, set())), 4)
+        verdict = verdicts.get(i)
+        relation = verdict.relation if verdict else "none"
+        weight = link_weight(shared=shared, cosine=cos, verdict=relation, settings=s)
+        ctx.graph.upsert_edge(ctx.user_id, from_topic_id=a, to_topic_id=b,
+                              kind="related", weight=weight, signals={
+            "shared": shared, "shared_facts": shared_n, "cosine": cos,
+            "llm": relation, "reason": verdict.reason if verdict else "no verdict",
+            "weights": [setting(s, "link_weight_shared"),
+                        setting(s, "link_weight_embedding"), setting(s, "link_weight_llm")],
+        })
+        if relation in counts:
+            counts[relation] += 1
+        if weight >= bridge_at:
+            counts["bridge_weight"] += 1
+    return counts
+
+
+def bridge_edges(ctx: Context, topics: list[Topic]) -> list[TopicEdge]:
+    """Strong ``related`` edges touching these topics — the ones that earn bridges."""
+    seen: dict[str, TopicEdge] = {}
+    for topic in topics:
+        for edge in ctx.graph.edges_of(ctx.user_id, topic.id, kind="related",
+                                       min_weight=setting(ctx.settings,
+                                                          "bridge_min_weight")):
+            seen[edge.id] = edge
+    return sorted(seen.values(), key=lambda e: (-e.weight, e.id))
+
+
+def write_bridges(ctx: Context, edge: TopicEdge) -> list[Card]:
+    """Step 9 — one or two cards that need both topics of a strong edge (§ 6.3).
+
+    ``kind='bridge'``, bound to the edge, homed in its ``from`` topic. They are created
+    **locked** (``unlocked_at`` null, Р38) and open once both topics are started
+    (``gitbook/graph.py``). Declining is a valid answer; the log is the guard then.
+    """
+    with Session(ctx.engine) as session:
+        if session.exec(select(Card.id).where(Card.user_id == ctx.user_id,
+                                              Card.edge_id == edge.id)).first():
+            return []
+    a = ctx.topics.get(ctx.user_id, edge.from_topic_id)
+    b = ctx.topics.get(ctx.user_id, edge.to_topic_id)
+    if a is None or b is None:
+        return []
+
+    def block(topic: Topic) -> str:
+        facts = sorted(ctx.facts.list_for_topic(ctx.user_id, topic.id),
+                       key=lambda f: (f.importance != "core", f.created_at))
+        return (f"## {topic.title}\nscope: {topic.scope}\n"
+                + "\n".join(f"- {f.statement}" for f in facts))
+
+    reason = (edge.signals or {}).get("reason", "")
+    answer = ctx.llm.ask(
+        "bridge", BridgeCards, prompts.bridge(a.title, b.title),
+        source=f"{block(a)}\n\n{block(b)}\n\n### Why they are linked\n{reason}")
+    made: list[Card] = []
+    for draft in answer.cards[:2]:
+        made.append(ctx.cards.create(ctx.user_id, {
+            "question": markdown_to_doc(draft.question),
+            "answer": markdown_to_doc(draft.answer),
+            "kind": "bridge",
+            "edge_id": edge.id,
+            "topic_id": a.id,
+            "theme": f"{a.title} ↔ {b.title}",
+        }))
+    return made
+
+
 def _numbered(items: list[str]) -> str:
     return "\n".join(f"[{i}] {text}" for i, text in enumerate(items))
 
@@ -765,7 +919,7 @@ def _numbered(items: list[str]) -> str:
 
 
 def run_source(ctx: Context, source) -> Run:
-    """Steps 2–8 over one source, as far as the answers available allow.
+    """Steps 2–9 over one source, as far as the answers available allow.
 
     Every stop is recorded and the pass continues with the next sibling, so one
     invocation produces every request that is currently answerable. Run it again after
@@ -852,4 +1006,23 @@ def run_source(ctx: Context, source) -> Run:
     else:
         run.step("dedupe", {"source_id": source.id},
                  lambda: dedupe_cards(ctx, source, topics))
+
+    # Step 9 links the finished material into the graph: after dedupe, whose fact merges
+    # change the shared-facts signal. Edges are upserted, so the log is its guard.
+    if run.pending or run.errors:
+        run.skip("link")
+        return run
+    if ctx.jobs.has_done(ctx.user_id, "link", "source_id", source.id):
+        run.skip("link")
+    elif run.step("link", {"source_id": source.id},
+                  lambda: link_topics(ctx, source, topics)) is None:
+        return run
+
+    # Bridges, one step per strong edge — each its own request, so one unanswered
+    # bridge does not hold the others back.
+    for edge in bridge_edges(ctx, topics):
+        if ctx.jobs.has_done(ctx.user_id, "bridge", "edge_id", edge.id):
+            run.skip("bridge")
+            continue
+        run.step("bridge", {"edge_id": edge.id}, lambda e=edge: write_bridges(ctx, e))
     return run

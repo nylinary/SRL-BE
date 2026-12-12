@@ -19,7 +19,11 @@ What the shapes follow (§ 6 of the journal), so a reader does not have to infer
 - a **synthesis** card is never graded 1–4 by hand: its checklist is
   (``POST /api/study/synthesis/{id}/grade``, four outcomes per point), and a "forgot the
   point exists" outcome is followed by a probe of the atom
-  (``POST /api/study/probe/{event_id}``). The mechanics are ``gitbook/synthesis.py``.
+  (``POST /api/study/probe/{event_id}``). The mechanics are ``gitbook/synthesis.py``;
+- the **graph** (stage 5) is topics as nodes with a live ``progress`` (mean
+  retrievability, rolled up through subtopics) and weighted edges
+  (``GET /api/graph``); a **bridge** card connects two strongly related topics and is
+  graded 1–4 like an atom once it opens. The mechanics are ``gitbook/graph.py``.
 """
 
 from __future__ import annotations
@@ -36,7 +40,8 @@ from sqlmodel import Session, select
 
 from auth.deps import get_current_user
 from content import doc_to_text, markdown_to_doc, render_doc
-from gitbook.knowledge import CardPoint, Fact, FactTopic, Passage, Topic
+from gitbook.graph import GraphService, setting
+from gitbook.knowledge import CardPoint, Fact, FactTopic, Passage, Topic, TopicEdge
 from gitbook.knowledge_store import (
     GraphRepository,
     JobRepository,
@@ -105,7 +110,8 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
     graph = GraphRepository(engine)
     jobs = JobRepository(engine)
     synthesis = SynthesisService(engine, store, settings)
-    planner = StudyPlanner(engine, store, settings, synthesis)
+    graph_view = GraphService(engine, store, settings)
+    planner = StudyPlanner(engine, store, settings, synthesis, graph_view)
     router = APIRouter()
 
     # ------------------------------------------------------------- serialisers
@@ -178,11 +184,15 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
             lists = session.exec(select(func.count()).select_from(Card).where(
                 Card.user_id == user_id, Card.kind == "list", Card.archived == False,  # noqa: E712
                 Card.topic_id.in_(topic_ids))).one() if topic_ids else 0
+            bridges = session.exec(select(func.count()).select_from(Card).where(
+                Card.user_id == user_id, Card.kind == "bridge", Card.archived == False,  # noqa: E712
+                Card.topic_id.in_(topic_ids))).one() if topic_ids else 0
         by_archived = {bool(a): int(n) for a, n in atoms}
         return {"topics": len(topic_ids), "passages": len(passage_ids),
                 "facts": len(fact_ids), "atoms": by_archived.get(False, 0),
                 "atoms_archived": by_archived.get(True, 0),
-                "synthesis": int(synthesis), "lists": int(lists)}
+                "synthesis": int(synthesis), "lists": int(lists),
+                "bridges": int(bridges)}
 
     # ------------------------------------------------------- sources and runs
 
@@ -300,6 +310,7 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
                     Card.user_id == user.id, Card.archived == False,  # noqa: E712
                     Card.kind.in_(("atomic", "list", "synthesis")))).all()
         schedules = store.schedules(user.id)
+        progress = graph_view.progress(user.id)
 
         facts_by: dict[str, dict[str, int]] = {}
         for topic_id, importance, n in fact_counts:
@@ -332,6 +343,7 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
             "core_facts": facts_by.get(t.id, {}).get("core", 0),
             **stats.get(t.id, {"atoms": 0, "new": 0, "due": 0, "learned": 0}),
             "synthesis_card_id": synthesis.get(t.id),
+            "progress": progress.get(t.id, {}).get("progress"),
         } for t in rows]}
 
     @router.get("/api/topics/{topic_id}")
@@ -374,6 +386,7 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
                 .order_by(CardPoint.position)).all()) if list_cards else []
         in_list = {p.fact_id: p.card_id for p in list_items}
         unlock = synthesis.unlock_states(user.id).get(synth.id) if synth else None
+        related = related_of(user.id, topic.id, titles)
 
         atoms_by: dict[str, list[dict]] = {}
         for card in atoms:
@@ -427,6 +440,65 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
             },
             "toc": None if toc is None else {
                 "card_id": toc.id, "question_text": doc_to_text(toc.question)},
+            "progress": graph_view.progress(user.id).get(
+                topic.id, {"progress": None, "facts": 0, "known": 0}),
+            "related": related,
+        }
+
+    def related_of(user_id: str, topic_id: str, titles: dict[str, str]) -> list[dict]:
+        """The topic's ``related`` edges above the map's cut, strongest first, each with
+        its bridge cards. A bridge is listed here on both of its topics' pages."""
+        edges = graph.edges_of(user_id, topic_id, kind="related",
+                               min_weight=setting(settings, "graph_min_weight"))
+        with Session(engine) as session:
+            bridge_rows = list(session.exec(select(Card).where(
+                Card.user_id == user_id, Card.kind == "bridge",
+                Card.archived == False,  # noqa: E712
+                Card.edge_id.in_([e.id for e in edges]))).all()) if edges else []
+        out = []
+        for e in edges:
+            other = e.to_topic_id if e.from_topic_id == topic_id else e.from_topic_id
+            out.append({
+                "edge_id": e.id, "topic_id": other, "title": titles.get(other, ""),
+                "weight": e.weight, "signals": e.signals,
+                "bridges": [{"card_id": c.id, "question_text": doc_to_text(c.question),
+                             "unlocked": c.unlocked_at is not None}
+                            for c in bridge_rows if c.edge_id == e.id],
+            })
+        return out
+
+    # ------------------------------------------------------------------- graph
+
+    @router.get("/api/graph")
+    def get_graph(min_weight: float | None = None, user: User = Depends(get_current_user)):
+        """The knowledge map: every topic with its live progress, and the edges.
+
+        ``part_of`` and ``prerequisite`` edges are always included; ``related`` ones from
+        ``min_weight`` up (default ``GRAPH_MIN_WEIGHT``). Each edge says how many bridge
+        cards it carries.
+        """
+        cut = setting(settings, "graph_min_weight") if min_weight is None else min_weight
+        progress = graph_view.progress(user.id)
+        with Session(engine) as session:
+            edges = list(session.exec(select(TopicEdge).where(
+                TopicEdge.user_id == user.id,
+                (TopicEdge.kind != "related") | (TopicEdge.weight >= cut))).all())
+            bridged = dict(session.exec(
+                select(Card.edge_id, func.count()).where(
+                    Card.user_id == user.id, Card.kind == "bridge",
+                    Card.archived == False, Card.edge_id.isnot(None))  # noqa: E712
+                .group_by(Card.edge_id)).all())
+        return {
+            "nodes": [{
+                "id": t.id, "title": t.title, "source_id": t.source_id,
+                **progress.get(t.id, {"progress": None, "facts": 0, "known": 0}),
+            } for t in topics.list(user.id)],
+            "edges": [{
+                "id": e.id, "from": e.from_topic_id, "to": e.to_topic_id,
+                "kind": e.kind, "weight": e.weight, "signals": e.signals,
+                "bridges": int(bridged.get(e.id, 0)),
+            } for e in edges],
+            "min_weight": cut,
         }
 
     # ------------------------------------------------------------------- atoms
@@ -493,6 +565,14 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
     def study_card(user_id: str, card: Card) -> dict:
         """A card for the study screen. A synthesis card brings its checklist."""
         body = {**atom_card(card, user_id), **origin(user_id, card)}
+        if card.kind == "bridge" and card.edge_id:
+            with Session(engine) as session:
+                edge = session.get(TopicEdge, card.edge_id)
+            if edge is not None and edge.user_id == user_id:
+                body["bridge"] = {"edge_id": edge.id, "weight": edge.weight, "topics": [
+                    {"id": t.id, "title": t.title} for t in
+                    (topics.get(user_id, edge.from_topic_id),
+                     topics.get(user_id, edge.to_topic_id)) if t is not None]}
         if card.kind == "synthesis":
             live = synthesis.live_atoms(user_id, [p.fact_id for p in
                                                   synthesis.points(card.id)])

@@ -271,3 +271,45 @@ dropping it is the right answer.
 Be strict. A card you pass goes into the owner's memory for years.
 
 {LANGUAGE_RULE}"""
+
+
+def link(title: str) -> str:
+    """Step 9 — the LLM signal of a ``related`` edge (§ 6.3)."""
+    return f"""The material "{title}" has just been turned into topics. Below are pairs of
+topics from one person's knowledge base: each pair has one topic of this material and
+one topic it might be related to (either new or learnt before). Each topic is given with
+its title, its scope and a few of its facts.
+
+For every pair, judge how related the two topics are **for someone studying them**:
+
+- `strong` — studying one keeps running into the other: they are alternatives for the
+  same job, one is built on or used by the other, or they are easy to confuse. A
+  question that connects them ("when X rather than Y?", "how does X use Y?") would teach
+  something neither topic teaches alone;
+- `weak` — the same field and some shared vocabulary, nothing more. Two topics about
+  the same language or library are usually only this;
+- `none` — unrelated.
+
+Prefer `weak` over `strong` when unsure: a strong link earns the pair extra cards, a
+weak one is only a line on the map. Give exactly one verdict per pair, by its index.
+
+{LANGUAGE_RULE}"""
+
+
+def bridge(a_title: str, b_title: str) -> str:
+    """Step 9 — bridge cards on a strong edge (§ 6.3)."""
+    return f"""The topics "{a_title}" and "{b_title}" are strongly related. Each is
+given below with its scope and its facts. Write one or two flashcards that **connect**
+them: a question that needs both topics to answer — a contrast, when to choose one over
+the other, how one relies on the other, what they share and where they differ.
+
+- every claim in an answer must be supported by the facts given; do not bring in
+  knowledge from outside them;
+- a card that only one topic is needed to answer is not a bridge — the topics already
+  have cards of their own;
+- one good card is better than two; return no cards at all if the facts give nothing
+  honest to connect;
+- the question must not hint at the answer; the answer is short — a sentence or a few
+  lines.
+
+{LANGUAGE_RULE}"""

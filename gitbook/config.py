@@ -146,6 +146,16 @@ class Settings:
     synthesis_unlock_stability: float  # days of FSRS stability that count as "learnt"
     synthesis_again_share: float       # misses above this share grade the synthesis Again
     toc_miss_streak: int               # "forgot the point exists" this many times → toc card
+    # --- topic graph (docs/REWORK.md § 6.3, Р42; docs/pipeline.md step 9) ---
+    # weight = shared·jaccard(shared facts) + embedding·cosine + llm·verdict
+    link_weight_shared: float = 0.2
+    link_weight_embedding: float = 0.4
+    link_weight_llm: float = 0.4
+    link_candidates: int = 5           # nearest topics by vector the judge is shown, per topic
+    link_min_cosine: float = 0.45      # below this a pair is not a candidate (unless facts shared)
+    bridge_min_weight: float = 0.6     # a related edge this strong gets bridge cards
+    graph_min_weight: float = 0.3      # the map's default cut for related edges
+    progress_cache_seconds: int = 60   # topic progress is computed live, cached this long
 
     @property
     def has_token(self) -> bool:
@@ -228,6 +238,14 @@ class Settings:
                 os.environ.get("SYNTHESIS_UNLOCK_STABILITY", "3")),
             synthesis_again_share=float(os.environ.get("SYNTHESIS_AGAIN_SHARE", "0.3")),
             toc_miss_streak=int(os.environ.get("TOC_MISS_STREAK", "3")),
+            link_weight_shared=float(os.environ.get("LINK_WEIGHT_SHARED", "0.2")),
+            link_weight_embedding=float(os.environ.get("LINK_WEIGHT_EMBEDDING", "0.4")),
+            link_weight_llm=float(os.environ.get("LINK_WEIGHT_LLM", "0.4")),
+            link_candidates=int(os.environ.get("LINK_CANDIDATES", "5")),
+            link_min_cosine=float(os.environ.get("LINK_MIN_COSINE", "0.45")),
+            bridge_min_weight=float(os.environ.get("BRIDGE_MIN_WEIGHT", "0.6")),
+            graph_min_weight=float(os.environ.get("GRAPH_MIN_WEIGHT", "0.3")),
+            progress_cache_seconds=int(os.environ.get("PROGRESS_CACHE_SECONDS", "60")),
         )
 
 

@@ -45,6 +45,8 @@ ROLE_TIERS: dict[str, str] = {
     "lists": STRONG,      # uncarded detail facts → one enumeration card per list (Р27)
     "critic": MEDIUM,     # is this card faithful, unambiguous, hint-free?
     "dedupe": MEDIUM,     # do two cards of one material test the same thing? (Р23)
+    "bridge": STRONG,     # two strongly related topics → 1–2 cards connecting them
+    "link": CHEAP,        # how related are these topic pairs? one signal of three
     "judge": CHEAP,       # same topic / same fact? only the grey zone reaches it
     "moderation": CHEAP,  # classify an upload before anything is generated
 }

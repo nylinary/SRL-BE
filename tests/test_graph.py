@@ -1,0 +1,436 @@
+"""Stage 5 checks — the topic graph, § 6.3: `python tests/test_graph.py`.
+
+- the weight: jaccard, cosine clipped to 0..1, the verdict, the settings' weights — and
+  that the journal's first weights could not reach a bridge on the owner's numbers (Р42);
+- step 9 ``link``: candidates from shared facts and from vectors, ``part_of`` pairs left
+  out, every judged pair stored with its signals, a re-run that changes nothing;
+- bridges: written on strong edges only, once per edge, created locked;
+- opening: both topics started, a parent started through its subtopic, open for good
+  (Р38);
+- the picker serving an open bridge as due, in a session scoped to either topic;
+- progress: mean retrievability, core twice, a fact with no card left out (Р41), list
+  cards counting for their items, roll-up through ``part_of`` that survives a cycle,
+  the cache;
+- the HTTP layer: ``/api/graph``, ``related`` on the topic page, a bridge on the study
+  screen.
+
+The first block needs nothing; the rest needs Postgres (a *_test database, else SKIPs).
+"""
+
+from __future__ import annotations
+
+import getpass
+import math
+import os
+import re
+import sys
+import time
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from types import SimpleNamespace
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from gitbook.graph import (  # noqa: E402
+    DEFAULTS,
+    descendants_map,
+    jaccard,
+    link_weight,
+    ordered,
+)
+
+failures: list[str] = []
+
+
+def check(label: str, condition: bool, detail: str = "") -> None:
+    if condition:
+        print(f"  ok   {label}")
+    else:
+        failures.append(f"{label} {detail}".strip())
+        print(f"  FAIL {label} {detail}")
+
+
+# ======================================================================== pure rules
+
+print("the weight of a related edge")
+S = SimpleNamespace(**DEFAULTS)
+OLD = SimpleNamespace(**{**DEFAULTS, "link_weight_shared": 0.4,
+                         "link_weight_embedding": 0.3, "link_weight_llm": 0.3})
+check("jaccard", jaccard({1, 2, 3}, {3, 4}) == 0.25 and jaccard(set(), set()) == 0.0)
+check("the three signals add up",
+      link_weight(shared=0.5, cosine=0.5, verdict="weak", settings=S) == 0.5)
+check("a negative cosine counts as 0",
+      link_weight(shared=0, cosine=-0.4, verdict="none", settings=S) == 0.0)
+check("an unknown verdict counts as 0",
+      link_weight(shared=0, cosine=0, verdict="maybe", settings=S) == 0.0)
+# The closest pair of the owner's material: no shared fact, cosine 0.879, judged strong.
+check("Р42: with the defaults that pair earns a bridge",
+      link_weight(shared=0, cosine=0.879, verdict="strong", settings=S) >= 0.6)
+check("Р42: with 0.4/0.3/0.3 it could not (that is why they changed)",
+      link_weight(shared=0, cosine=0.879, verdict="strong", settings=OLD) < 0.6)
+check("a pair is stored in one order", ordered("b", "a") == ordered("a", "b") == ("a", "b"))
+
+print("walking part_of")
+tree = {"root": ["a", "b"], "a": ["a1"], "a1": ["root"]}       # a cycle back to root
+below = descendants_map(tree, ["root", "a", "b"])
+check("descendants of the root", below["root"] == {"a", "b", "a1"}, f"{below}")
+check("a cycle ends instead of hanging", below["a"] == {"a1", "root", "b"}, f"{below}")
+check("a leaf has none", below["b"] == set())
+
+# ======================================================================== the database
+
+import psycopg  # noqa: E402
+
+URL = os.environ.get(
+    "TEST_DATABASE_URL", f"postgresql://{getpass.getuser()}@127.0.0.1:5432/qt_test"
+)
+DBNAME = URL.rsplit("/", 1)[-1].split("?")[0]
+skip = None
+if "test" not in DBNAME.lower():
+    skip = f"database '{DBNAME}' is not a test database"
+else:
+    try:
+        psycopg.connect(URL).close()
+    except Exception as error:
+        skip = f"PostgreSQL unavailable ({type(error).__name__})"
+if skip:
+    print(f"SKIP the database part: {skip}.")
+    sys.exit(1 if failures else 0)
+
+with psycopg.connect(URL, autocommit=True) as conn:
+    conn.execute("DROP SCHEMA public CASCADE")
+    conn.execute("CREATE SCHEMA public")
+
+from fsrs import Card as FsrsCard  # noqa: E402
+from fsrs import State  # noqa: E402
+from sqlmodel import Session, select  # noqa: E402
+
+from ai import HashEmbedder  # noqa: E402
+from content import CardRepository, markdown_to_doc  # noqa: E402
+from gitbook.graph import GraphService  # noqa: E402
+from gitbook.knowledge import CardPoint, TopicEdge  # noqa: E402
+from gitbook.knowledge_store import (  # noqa: E402
+    FactRepository,
+    GraphRepository,
+    JobRepository,
+    PassageRepository,
+    SourceRepository,
+    TopicRepository,
+)
+from gitbook.migrate import upgrade_to_head  # noqa: E402
+from gitbook.models import Card, Progress, make_engine  # noqa: E402
+from gitbook.store import ReviewStore  # noqa: E402
+from gitbook.study import StudyPlanner  # noqa: E402
+from pipeline.steps import (  # noqa: E402
+    Context,
+    bridge_edges,
+    link_topics,
+    write_bridges,
+)
+
+upgrade_to_head(URL)
+engine = make_engine(URL)
+USER = "user-test"
+SETTINGS = SimpleNamespace(
+    fsrs_retention=0.9, fsrs_max_interval=36500, fsrs_enable_fuzz=False,
+    fsrs_parameters=None, daily_new_atoms=0, learn_ahead_minutes=0,
+    synthesis_unlock_share=0.8, synthesis_unlock_stability=3.0,
+    synthesis_again_share=0.3, toc_miss_streak=3, **DEFAULTS,
+)
+store = ReviewStore(engine, SETTINGS)
+cards = CardRepository(engine)
+topics = TopicRepository(engine)
+facts = FactRepository(engine)
+graph = GraphRepository(engine)
+service = GraphService(engine, store, SETTINGS)
+NOW = time.time()
+
+
+def unit(angle: float) -> list[float]:
+    """A vector at this angle in one plane: cosine between two is cos(difference)."""
+    v = [0.0] * 384
+    v[0], v[1] = math.cos(math.radians(angle)), math.sin(math.radians(angle))
+    return v
+
+
+class LinkJudge:
+    """Answers ``link`` from the prompt itself: strong for the one pair named, weak for
+    the rest — so the test controls the verdict without knowing the pair order."""
+
+    name = "stub"
+    configured = True
+
+    def __init__(self, strong: set[frozenset[str]], bridge_cards: int = 1) -> None:
+        self.strong = strong
+        self.bridge_cards = bridge_cards
+        self.calls: list[str] = []
+        self.prompts: dict[str, str] = {}
+
+    def model_for(self, role):
+        return f"stub:{role}"
+
+    def ask(self, role, schema, instruction, *, source=None, **_):
+        self.calls.append(role)
+        self.prompts[role] = source or ""
+        if role == "link":
+            label = dict(re.findall(r"^(T\d+): (.+)$", source, re.M))
+            verdicts = []
+            for i, a, b in re.findall(r"^\[(\d+)\] (T\d+) — (T\d+)$", source, re.M):
+                pair = frozenset({label[a], label[b]})
+                verdicts.append({"pair_index": int(i), "reason": "тест",
+                                 "relation": "strong" if pair in self.strong else "weak"})
+            return schema.model_validate({"verdicts": verdicts})
+        if role == "bridge":
+            return schema.model_validate({"cards": [
+                {"question": f"Чем отличается мост {n}?", "answer": "Ответ"}
+                for n in range(self.bridge_cards)]})
+        raise AssertionError(role)
+
+    def cost_report(self):
+        return []
+
+
+def context(llm) -> Context:
+    return Context(
+        user_id=USER, llm=llm, embedder=HashEmbedder(), engine=engine,
+        sources=SourceRepository(engine), topics=topics,
+        passages=PassageRepository(engine), facts=facts, graph=graph,
+        jobs=JobRepository(engine), cards=cards, settings=SETTINGS,
+    )
+
+
+def atom(topic, fact, n: int = 0) -> Card:
+    return cards.create(USER, {"question": markdown_to_doc(f"Вопрос {fact.statement} {n}?"),
+                               "answer": markdown_to_doc("Ответ"), "kind": "atomic",
+                               "topic_id": topic.id, "fact_id": fact.id,
+                               "position": float(n)})
+
+
+def set_state(card_id: str, *, stability: float, days_ago: float) -> None:
+    """Put a card in Review, last seen ``days_ago``: R = (1 + F·t/S)^D."""
+    last = datetime.fromtimestamp(NOW, tz=timezone.utc) - timedelta(days=days_ago)
+    fsrs_card = FsrsCard(state=State.Review, stability=stability, difficulty=5.0, step=None,
+                         due=last + timedelta(days=stability), last_review=last)
+    with Session(engine) as session:
+        row = session.get(Progress, card_id) or Progress(
+            question_id=card_id, user_id=USER, card_json={}, due=0, state=0)
+        row.card_json = fsrs_card.to_dict()
+        row.state = int(State.Review)
+        row.due = fsrs_card.due.timestamp()
+        session.add(row)
+        session.commit()
+
+
+def forget(card_id: str) -> None:
+    with Session(engine) as session:
+        row = session.get(Progress, card_id)
+        if row is not None:
+            session.delete(row)
+            session.commit()
+
+
+# Four topics. Async and universal decorators are close by vector (≈ 0.88, the owner's
+# closest pair); "Декораторы" is async's parent; "Сериализация" is far from all of them.
+parent = topics.create(USER, title="Декораторы", scope="Что это.", embedding=unit(-60),
+                       position=0)
+async_t = topics.create(USER, title="Асинхронный декоратор", scope="Для корутин.",
+                        embedding=unit(0), position=1)
+universal = topics.create(USER, title="Универсальный декоратор", scope="Для обоих.",
+                          embedding=unit(28.4), position=2)
+far = topics.create(USER, title="Сериализация", scope="pickle и json.",
+                    embedding=unit(150), position=3)
+graph.upsert_edge(USER, from_topic_id=async_t.id, to_topic_id=parent.id, kind="part_of")
+
+f_async = facts.create(USER, statement="async-декоратор объявляет обёртку через async def",
+                       topic_ids=[async_t.id])
+f_async2 = facts.create(USER, statement="обёртка ждёт корутину через await",
+                        topic_ids=[async_t.id], importance="detail")
+f_uni = facts.create(USER, statement="универсальный проверяет iscoroutinefunction",
+                     topic_ids=[universal.id])
+# One fact shared with the far topic: a candidate by facts, not by vector.
+f_shared = facts.create(USER, statement="functools.wraps сохраняет имя",
+                        topic_ids=[universal.id, far.id], importance="detail")
+f_parent = facts.create(USER, statement="декоратор возвращает новую функцию",
+                        topic_ids=[parent.id])
+f_bare = facts.create(USER, statement="факт без карточки", topic_ids=[async_t.id])
+
+# ------------------------------------------------------------------------- step 9
+
+print("step 9: linking topics")
+judge = LinkJudge(strong={frozenset({async_t.title, universal.title})})
+ctx = context(judge)
+counts = link_topics(ctx, SimpleNamespace(title="Декораторы"), [async_t, universal])
+related = {frozenset({e.from_topic_id, e.to_topic_id}): e
+           for e in graph.all_edges(USER, kind="related")}
+check("one call judges every pair", judge.calls == ["link"], f"{judge.calls}")
+check("the close pair is linked", frozenset({async_t.id, universal.id}) in related)
+check("a part_of pair is not a candidate",
+      frozenset({async_t.id, parent.id}) not in related, f"{counts}")
+check("a far topic is a candidate through a shared fact",
+      frozenset({universal.id, far.id}) in related)
+check("…and only through it: async and the far topic share nothing",
+      frozenset({async_t.id, far.id}) not in related)
+strong = related[frozenset({async_t.id, universal.id})]
+sig = strong.signals
+check("signals are kept", sig["llm"] == "strong" and abs(sig["cosine"] - 0.8796) < 0.001
+      and sig["shared_facts"] == 0 and sig["weights"] == [0.2, 0.4, 0.4], f"{sig}")
+check("the strong pair is above the bridge cut", strong.weight >= 0.6, f"{strong.weight}")
+by_fact = related[frozenset({universal.id, far.id})]
+check("the shared-fact pair: jaccard and a weak verdict",
+      by_fact.signals["shared_facts"] == 1 and by_fact.signals["shared"] == 0.5
+      and by_fact.weight < 0.6, f"{by_fact.signals} {by_fact.weight}")
+check("the judge sees titles and facts, not ids",
+      "Асинхронный декоратор" in judge.prompts["link"]
+      and "async def" in judge.prompts["link"] and async_t.id not in judge.prompts["link"])
+before = len(graph.all_edges(USER, kind="related"))
+link_topics(ctx, SimpleNamespace(title="Декораторы"), [async_t, universal])
+check("a re-run updates in place", len(graph.all_edges(USER, kind="related")) == before)
+
+print("step 9: bridge cards")
+edges = bridge_edges(ctx, [async_t, universal])
+check("only the strong edge earns bridges", [e.id for e in edges] == [strong.id])
+made = write_bridges(ctx, strong)
+check("a bridge card is written", len(made) == 1 and made[0].kind == "bridge"
+      and made[0].edge_id == strong.id and made[0].topic_id == strong.from_topic_id)
+check("…created locked (Р38)", made[0].unlocked_at is None)
+check("…with both topics' facts in the prompt",
+      "async def" in judge.prompts["bridge"] and "iscoroutinefunction" in judge.prompts["bridge"])
+check("a second call writes nothing", write_bridges(ctx, strong) == [])
+bridge = made[0]
+
+# ------------------------------------------------------------------------ opening
+
+print("opening a bridge")
+a_async = atom(async_t, f_async, 0)
+a_async2 = atom(async_t, f_async2, 1)
+a_uni = atom(universal, f_uni, 0)
+a_parent = atom(parent, f_parent, 0)
+check("locked while neither topic is started", service.refresh_unlocks(USER, NOW) == [])
+set_state(a_async.id, stability=10, days_ago=0)
+check("locked with one topic started", service.refresh_unlocks(USER, NOW) == [])
+check("a parent counts as started through its subtopic",
+      parent.id in service.started_topics(USER))
+set_state(a_uni.id, stability=10, days_ago=0)
+check("open once both are started", service.refresh_unlocks(USER, NOW) == [bridge.id])
+forget(a_uni.id)
+service.refresh_unlocks(USER, NOW)
+check("…and stays open when one is forgotten (Р38)",
+      cards.get(USER, bridge.id).unlocked_at is not None)
+set_state(a_uni.id, stability=10, days_ago=0)
+
+print("the picker serves an open bridge")
+planner = StudyPlanner(engine, store, SETTINGS, graph=service)
+pick = planner.next(USER, now=NOW + 1)
+check("due from the moment it opened", pick.atom is not None and pick.atom.id == bridge.id
+      and pick.reason == "due", f"{pick}")
+check("in a session scoped to its other topic",
+      planner.next(USER, scope={universal.id}, now=NOW + 1).atom.id == bridge.id)
+check("not in an unrelated topic's session",
+      planner.next(USER, scope={far.id}, now=NOW + 1).atom is None)
+
+# ----------------------------------------------------------------------- progress
+
+print("topic progress")
+# async: f_async (core, R=1 now), f_async2 (detail, never graded → 0), f_bare (no card,
+# left out: Р41). Weighted: (2·1 + 1·0) / 3.
+forget(a_async2.id)
+p = service.progress(USER, now=NOW)
+check("mean retrievability, core twice, unlearnt 0",
+      abs(p[async_t.id]["progress"] - 2 / 3) < 1e-3 and p[async_t.id]["facts"] == 2,
+      f"{p[async_t.id]}")
+check("a fact with no card is left out (Р41)", p[async_t.id]["facts"] == 2)
+check("known counts facts at R ≥ 0.9", p[async_t.id]["known"] == 1)
+set_state(a_async2.id, stability=10, days_ago=10)    # R = 0.9 by FSRS's definition
+p = service.progress(USER, now=NOW)
+check("retrievability decays with time",
+      abs(p[async_t.id]["progress"] - (2 + 0.9) / 3) < 0.01, f"{p[async_t.id]}")
+check("the parent rolls up its subtopic",
+      p[parent.id]["facts"] == 3, f"{p[parent.id]}")      # f_parent + async's two
+check("a topic with nothing taught has no progress yet",
+      p[far.id] == {"progress": None, "facts": 0, "known": 0}, f"{p[far.id]}")
+
+f_l1 = facts.create(USER, statement="pickle: байты", topic_ids=[far.id],
+                    importance="detail")
+f_l2 = facts.create(USER, statement="json: текст", topic_ids=[far.id], importance="detail")
+listing = cards.create(USER, {"question": markdown_to_doc("Назови 2 формата"),
+                              "answer": markdown_to_doc("pickle, json"), "kind": "list",
+                              "topic_id": far.id})
+with Session(engine) as session:
+    session.add(CardPoint(id="li1", card_id=listing.id, fact_id=f_l1.id, label="pickle"))
+    session.add(CardPoint(id="li2", card_id=listing.id, fact_id=f_l2.id, label="json"))
+    session.commit()
+set_state(listing.id, stability=10, days_ago=0)
+p = service.progress(USER, now=NOW)
+check("a list card counts for each of its items",
+      p[far.id]["facts"] == 2 and p[far.id]["progress"] == 1.0, f"{p[far.id]}")
+
+graph.upsert_edge(USER, from_topic_id=parent.id, to_topic_id=async_t.id, kind="part_of")
+p = service.progress(USER, now=NOW)
+check("a part_of cycle still computes",
+      p[parent.id]["facts"] == 3 and p[async_t.id]["facts"] == 3, f"{p[async_t.id]}")
+with Session(engine) as session:
+    for e in session.exec(select(TopicEdge).where(TopicEdge.from_topic_id == parent.id,
+                                                  TopicEdge.kind == "part_of")).all():
+        session.delete(e)
+    session.commit()
+
+cached = service.progress(USER)
+forget(a_async.id)
+check("cached for a minute", service.progress(USER) == cached)
+service.invalidate(USER)
+check("…and recomputed after invalidate",
+      service.progress(USER)[async_t.id] != cached[async_t.id])
+set_state(a_async.id, stability=10, days_ago=0)
+service.invalidate(USER)
+
+# ------------------------------------------------------------------------ the HTTP API
+
+print("the HTTP layer")
+from fastapi import FastAPI  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+
+from auth.deps import get_current_user  # noqa: E402
+from gitbook.models import User  # noqa: E402
+from knowledge_api import build_router  # noqa: E402
+
+app = FastAPI()
+app.include_router(build_router(settings=SETTINGS, store=store, cards=cards, reading=None))
+app.dependency_overrides[get_current_user] = lambda: User(id=USER, email="t@example.com")
+http = TestClient(app)
+
+body = http.get("/api/graph").json()
+node = {n["id"]: n for n in body["nodes"]}
+check("GET /api/graph: every topic with its progress",
+      len(node) == 4 and node[async_t.id]["progress"] is not None)
+kinds = {(e["kind"], frozenset({e["from"], e["to"]})): e for e in body["edges"]}
+check("…part_of edges always",
+      ("part_of", frozenset({async_t.id, parent.id})) in kinds)
+check("…the strong edge with its bridge count",
+      kinds[("related", frozenset({async_t.id, universal.id}))]["bridges"] == 1)
+strong_only = http.get("/api/graph", params={"min_weight": 0.6}).json()
+check("…related edges below the cut are left out",
+      [e["kind"] for e in strong_only["edges"] if e["kind"] == "related"] == ["related"]
+      and strong_only["min_weight"] == 0.6)
+
+page = http.get(f"/api/topics/{universal.id}").json()
+rel = {r["topic_id"]: r for r in page["related"]}
+check("topic page: related topics with weight and bridges",
+      async_t.id in rel and rel[async_t.id]["bridges"][0]["card_id"] == bridge.id
+      and rel[async_t.id]["bridges"][0]["unlocked"])
+check("topic page: progress", page["progress"]["facts"] >= 1)
+check("topic list: progress",
+      any(t["progress"] is not None for t in http.get("/api/topics").json()["topics"]))
+
+nxt = http.post("/api/study/next", json={"topic_id": universal.id}).json()
+check("the study screen names both topics of a bridge",
+      nxt["card"]["id"] == bridge.id and nxt["card"]["kind"] == "bridge"
+      and {t["id"] for t in nxt["card"]["bridge"]["topics"]} == {async_t.id, universal.id},
+      str(nxt)[:300])
+
+print()
+if failures:
+    print(f"{len(failures)} FAILED:")
+    for f in failures:
+        print(f"  - {f}")
+    sys.exit(1)
+print("all graph checks passed")

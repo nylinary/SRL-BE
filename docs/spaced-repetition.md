@@ -94,6 +94,36 @@ in `reviews` with their source and the optimizer currently trains on them like a
 other. They are real recall evidence about the atom, but given in a different setting;
 whether to drop them is decided when there is enough data to compare (REWORK.md § 11f).
 
+## Bridge cards
+
+`gitbook/graph.py`, [REWORK.md § 6.3](REWORK.md). Pipeline step 9 writes one or two
+`kind='bridge'` cards on each strong `related` edge between two topics
+([pipeline.md](pipeline.md#step-9-linking-topics-63)) — questions that need both topics.
+A bridge is **locked** until both of its topics are *started*: at least one atom or list
+card of each, or of a subtopic beneath it, has been graded. A question connecting two
+things is unanswerable before either has been learnt. Opening stamps `unlocked_at` once
+and for good, like a synthesis card (Р38). From then on it is graded 1–4 like an atom,
+comes through the due queue from the moment it opened (never under the new-atom limit),
+and a session scoped to a topic includes the bridges of that topic **and** of the topic
+on the other end.
+
+## Topic progress
+
+One number per topic, for the map and the topic page: the weighted mean of the current
+FSRS **retrievability** (predicted recall right now) of the facts of the topic and of
+every topic beneath it (`part_of`, with a visited set against cycles).
+
+- A fact's recall is the mean over its live learnable cards — atoms, and list cards for
+  each of their items; a card never graded counts 0. A fact is known only when every
+  card teaching it is.
+- `core` facts weigh 2, `detail` facts 1.
+- A fact with **no** live card is left out (Р41): nothing could raise it, and counting
+  it would cap the topic below 100 % for good. A topic with nothing taught yet has no
+  progress (`null`), not 0 %.
+- Computed on the fly and cached for `PROGRESS_CACHE_SECONDS` (60). Nothing is stored,
+  so progress falls by itself when nothing is reviewed, and a new topic that reuses
+  learnt facts does not start from zero.
+
 ## Per-user weights
 
 FSRS has 21 model **weights**. Each user has their own:
@@ -123,4 +153,6 @@ returns `501`. On Linux, torch is pinned to the CPU-only wheel (see `pyproject.t
 `FSRS_RETENTION` (target recall probability, 0.8–0.97) · `FSRS_MAX_INTERVAL` ·
 `FSRS_ENABLE_FUZZ` · `FSRS_PARAMETERS` (optional starting weights; a trained per-user set
 takes precedence) · `DAILY_NEW_ATOMS` · `LEARN_AHEAD_MINUTES` · `SYNTHESIS_UNLOCK_SHARE` ·
-`SYNTHESIS_UNLOCK_STABILITY` · `SYNTHESIS_AGAIN_SHARE` · `TOC_MISS_STREAK`. See [deployment.md](deployment.md).
+`SYNTHESIS_UNLOCK_STABILITY` · `SYNTHESIS_AGAIN_SHARE` · `TOC_MISS_STREAK` ·
+`PROGRESS_CACHE_SECONDS`. The graph's own (`LINK_*`, `BRIDGE_MIN_WEIGHT`,
+`GRAPH_MIN_WEIGHT`) are in [deployment.md](deployment.md#topic-graph-optional).

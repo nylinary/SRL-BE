@@ -34,9 +34,10 @@ refuses to guess whose they are.
 | 8 | `critic` | cards + their passage → fixes, archivals | the run log |
 | 7b | `lists` | the topic's uncarded `detail` facts → `cards` (`kind='list'`) + items | a list card of the topic, or the log; waits for every passage's facts and cards |
 | 8b | `dedupe` | every live atom of the source → archivals, fact merges | the run log; runs once, after everything else |
+| 9 | `link` | the source's topics × every topic → `related` edges with weights | edges are upserted; the run log; runs after 8b |
+| 9 | `bridge` | a strong edge → 1–2 `cards` (`kind='bridge'`, `edge_id`) | a card on the edge, or the log |
 
-Step 9 (`link`: the topic graph's `related` edges and bridge cards) is stage 4 and not
-here yet. Nesting from step 3 is already written as `part_of` edges.
+Nesting from step 3 is written as `part_of` edges; step 9 adds the `related` ones.
 
 ## Running it from the API
 
@@ -108,6 +109,37 @@ The scope is the source, not the topic, because the motivating case crossed topi
 Duplicates across sources are fact-level and step 5 catches those. The prompt errs
 towards keeping: two cards about different subjects that share an answer are two facts.
 On the owner's three cards the step found **no** duplicates (REWORK.md § 11f).
+
+## Step 9: linking topics (§ 6.3)
+
+Once the material is done (after 8b, whose fact merges change the shared-facts signal),
+`link_topics` finds **candidate pairs** between the source's topics and every topic of
+the owner: topics sharing a fact, and the `LINK_CANDIDATES` (5) nearest by vector at
+cosine ≥ `LINK_MIN_COSINE` (0.45). Pairs already joined by `part_of` are left out — a
+subtopic is related to its parent by construction. The `link` role (cheap tier) judges
+**all** pairs in one call: `strong` (alternatives for one job, one built on the other,
+easy to confuse), `weak` (same field) or `none`. The weight:
+
+```
+weight = LINK_WEIGHT_SHARED · jaccard(facts) + LINK_WEIGHT_EMBEDDING · cosine + LINK_WEIGHT_LLM · verdict
+         (0.2)                                  (0.4)                            (0.4; strong 1, weak 0.5, none 0)
+```
+
+Every judged pair is stored, weak ones too, with its `signals` — the map filters by
+weight, and a weight nobody can trace is one nobody can tune. The journal's first
+weights were 0.4/0.3/0.3; on the owner's material the shared-facts signal is almost
+always 0, which made a bridge arithmetically impossible, hence 0.2/0.4/0.4 (Р42, to be
+re-measured at stage 7).
+
+An edge at `BRIDGE_MIN_WEIGHT` (0.6) or above gets **bridge cards**: the `bridge` role
+sees both topics' scopes and facts and the judge's reason, and writes one or two cards
+that need both topics to answer (a contrast, when to choose which, how one uses the
+other) — or none, if the facts give nothing honest. One step per edge, so one unanswered
+bridge holds back no other. A bridge is created locked and opens when both topics are
+started ([spaced-repetition.md](spaced-repetition.md#bridge-cards)).
+
+On the owner's three cards (REWORK.md § 11h): 14 edges, five judged `strong`, two of
+them above the cut, two bridge cards.
 
 ## Two properties worth knowing
 

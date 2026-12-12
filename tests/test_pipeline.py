@@ -140,6 +140,8 @@ ANSWERS = {
     "judge": {"same": True, "reason": "одно и то же утверждение"},
     "dedupe": {"groups": []},
     "lists": {"cards": []},
+    "link": {"verdicts": []},
+    "bridge": {"cards": []},
 }
 
 
@@ -270,6 +272,8 @@ check("no cards were written downstream of the gap",
 jobs = JobRepository(engine).summary(USER)
 check("the waiting steps are recorded as waiting",
       jobs.get("facts", {}).get("waiting") == 4, str(jobs.get("facts")))
+check("step 9 waits for the whole material", "link" not in withheld.calls
+      and "link" in run.skipped, str(run.skipped))
 
 print("the same run, once the answer exists")
 provider = StubProvider()
@@ -280,6 +284,10 @@ check("no step failed", run.errors == [], str(run.errors))
 check("the plan was not asked again — it is parked on the source",
       "plan" not in provider.calls, str(provider.calls))
 check("the split was not asked again", "split" not in provider.calls)
+check("step 9 ran once the material was done",
+      ctx.jobs.has_done(USER, "link", "source_id", source.id))
+check("…and asked nothing: the only pair is parent and subtopic, already part_of",
+      "link" not in provider.calls, str(provider.calls))
 
 print("what landed in the database")
 topics = ctx.topics.list(USER)

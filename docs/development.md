@@ -64,9 +64,11 @@ TEST_DATABASE_URL=postgresql://postgres@localhost:5432/qt_test \
   uv run python tests/test_study.py        # picker, run queue, worker on handoff, API
 TEST_DATABASE_URL=postgresql://postgres@localhost:5432/qt_test \
   uv run python tests/test_synthesis.py    # every branch of the synthesis checklist
+TEST_DATABASE_URL=postgresql://postgres@localhost:5432/qt_test \
+  uv run python tests/test_graph.py        # step 9 links, bridges, progress roll-up
 ```
 
-The six Postgres suites drop and rebuild the whole `public` schema **from the
+The seven Postgres suites drop and rebuild the whole `public` schema **from the
 migrations** (so the suites exercise the migration path), and refuse to run against a
 database whose name doesn't contain `test`. Run them one at a time: each resets the
 schema on import.

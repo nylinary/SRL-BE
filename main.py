@@ -437,6 +437,9 @@ def record_review(req: ReviewRequest, user: User = Depends(get_current_user)):
         # a bare 1–4 here would skip all of that (docs/REWORK.md § 6.2).
         raise HTTPException(status_code=409, detail="Grade a synthesis card through its "
                             "checklist: POST /api/study/synthesis/{id}/grade")
+    if card.kind == "bridge" and card.unlocked_at is None:
+        # A bridge opens once both of its topics are started (docs/REWORK.md § 6.3).
+        raise HTTPException(status_code=409, detail="This bridge card is still locked.")
     progress = store.record(user.id, req.question_id, req.rating, meta=_meta(card))
     return {"progress": progress}
 

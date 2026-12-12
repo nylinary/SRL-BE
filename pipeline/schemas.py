@@ -165,3 +165,33 @@ class DuplicateReport(BaseModel):
     Empty when there are none, which is the usual answer."""
 
     groups: list[DuplicateGroup] = Field(default_factory=list)
+
+
+class LinkVerdict(BaseModel):
+    pair_index: int = Field(description="0-based index of the pair, as numbered below")
+    relation: Literal["strong", "weak", "none"] = Field(
+        description="strong: studying one keeps running into the other, and a question "
+                    "that connects them is worth asking; weak: the same field, little "
+                    "more; none: unrelated")
+    reason: str = Field(description="One short sentence: what connects them, or why not")
+
+
+class LinkReport(BaseModel):
+    """Step 9 — the judge's verdict on each candidate pair of topics. One verdict per
+    pair; the vector and the shared facts are the other two signals of the weight."""
+
+    verdicts: list[LinkVerdict] = Field(default_factory=list)
+
+
+class BridgeDraft(BaseModel):
+    question: str = Field(
+        description="Markdown. Can only be answered by knowing both topics: a contrast, "
+                    "a choice between them, or how one uses the other")
+    answer: str = Field(description="Markdown. Short; every claim backed by the facts given")
+
+
+class BridgeCards(BaseModel):
+    """Step 9 — one or two cards that connect two strongly related topics. Empty when the
+    facts give nothing honest to connect, which is a valid answer."""
+
+    cards: list[BridgeDraft] = Field(default_factory=list, max_length=2)

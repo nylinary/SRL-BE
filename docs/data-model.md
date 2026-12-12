@@ -97,7 +97,7 @@ which is how overlap between topics is recorded rather than guessed.
 |---|---|---|
 | `sources` | `id` (PK), **`user_id`**, `kind` (`upload`/`text`/`pdf`/`legacy_card`), `title`, `text` (`TEXT`), `meta` (JSONB), `created_at` | the raw material a topic tree was built from |
 | `topics` | `id` (PK), **`user_id`**, `title` (indexed), `scope` (`TEXT`), `language`, `embedding` (`vector(384)`), `depth_status` (`open`/`saturated`/`leaf`), `visibility`, `source_id`, `position`, `created_at`, `updated_at` | a node of the topic graph |
-| `topic_edges` | `id` (PK), **`user_id`**, `from_topic_id`, `to_topic_id`, `kind` (`part_of`/`related`/`prerequisite`), `weight` (`REAL`, indexed), `signals` (JSONB), `created_at` | a weighted link; `(from, to, kind)` is unique (`uq_topic_edges_pair`) |
+| `topic_edges` | `id` (PK), **`user_id`**, `from_topic_id`, `to_topic_id`, `kind` (`part_of`/`related`/`prerequisite`), `weight` (`REAL`, indexed), `signals` (JSONB), `created_at` | a weighted link; `(from, to, kind)` is unique (`uq_topic_edges_pair`). A `related` edge is symmetric and stored once, the smaller id as `from`; its `signals` are `{shared, shared_facts, cosine, llm, reason, weights}` (pipeline step 9) |
 | `passages` | `id` (PK), **`user_id`**, `topic_id`, `position`, `text` (`TEXT`), `source_id`, `source_span` (JSONB), `created_at` | a meaningful chunk of a topic's text — what facts are extracted from |
 | `facts` | `id` (PK), **`user_id`**, `statement` (`TEXT`), `passage_id`, `embedding` (`vector(384)`), `importance` (`core`/`detail`), `created_at` | one atomic statement — the unit of memory |
 | `fact_topics` | `fact_id`, `topic_id` (composite PK) | a fact's membership in a topic; the same fact in two topics *is* the overlap |

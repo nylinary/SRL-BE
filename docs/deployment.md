@@ -62,6 +62,15 @@ nothing due, a card due this soon is shown early) · `SYNTHESIS_UNLOCK_SHARE` (0
 point exists" before a table-of-contents card. See
 [spaced-repetition.md](spaced-repetition.md#atoms-which-card-comes-next).
 
+### Topic graph (optional)
+`LINK_WEIGHT_SHARED` (0.2), `LINK_WEIGHT_EMBEDDING` (0.4), `LINK_WEIGHT_LLM` (0.4): the
+weight of a `related` edge from shared facts, vector cosine and the LLM's verdict ·
+`LINK_CANDIDATES` (5) and `LINK_MIN_COSINE` (0.45): which topics are judged at all ·
+`BRIDGE_MIN_WEIGHT` (0.6): an edge this strong gets bridge cards · `GRAPH_MIN_WEIGHT`
+(0.3): the map's default cut for `related` edges · `PROGRESS_CACHE_SECONDS` (60). See
+[pipeline.md](pipeline.md#step-9-linking-topics-63) and
+[spaced-repetition.md](spaced-repetition.md#topic-progress).
+
 ### GitBook `/asset` (optional, legacy)
 `GITLAB_TOKEN`, `GITLAB_URL`, `GITLAB_PROJECT`, `GITLAB_REF`, `GITBOOK_FILE` — only needed
 if imported cards still reference images served through `/asset`.
