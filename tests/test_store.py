@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import psycopg  # noqa: E402
 from fsrs import Scheduler  # noqa: E402
 
+from gitbook.migrate import upgrade_to_head  # noqa: E402
 from gitbook.models import make_engine  # noqa: E402
 from gitbook.store import ReviewStore, load_saved_weights  # noqa: E402
 
@@ -50,11 +51,11 @@ def ensure_database() -> bool:
 if not ensure_database():
     sys.exit(0)
 
-# Clean slate — the store recreates the tables on construction.
+# Clean slate, built from the migrations (the DB name must contain "test", checked above).
 with psycopg.connect(URL, autocommit=True) as conn:
-    conn.execute("DROP TABLE IF EXISTS progress")
-    conn.execute("DROP TABLE IF EXISTS reviews")
-    conn.execute("DROP TABLE IF EXISTS fsrs_params")
+    conn.execute("DROP SCHEMA public CASCADE")
+    conn.execute("CREATE SCHEMA public")
+upgrade_to_head(URL)
 
 # Two users prove isolation; everything is scoped to USER unless noted.
 USER = "user-test"

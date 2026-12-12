@@ -1,0 +1,10 @@
+Alembic migrations for SRL-BE (single database).
+
+The URL is read from the environment (ALEMBIC_DATABASE_URL, else DATABASE_URL) by
+migrations/env.py — alembic.ini holds no URL on purpose.
+
+  uv run alembic upgrade head                  # apply
+  uv run alembic revision --autogenerate -m "…"  # new revision from the models
+  uv run alembic check                         # models and database agree?
+
+See docs/data-model.md for the schema and docs/development.md for the workflow.

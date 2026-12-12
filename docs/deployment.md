@@ -4,14 +4,18 @@ Deployed on **Railway** (backend + frontend as separate services, plus a Postgre
 plugin). The backend is API-only; the frontend is a separate origin that calls it.
 
 - `build.buildCommand`: `uv sync --extra optimizer --locked --no-dev`
-- `deploy.startCommand`: `uvicorn main:app --host 0.0.0.0 --port $PORT`
+- `deploy.startCommand`: `alembic upgrade head && uvicorn main:app --host 0.0.0.0 --port $PORT`
+
+The schema is owned by Alembic and applied **before** the app starts; the app itself
+creates no tables. A failed migration therefore fails the deploy instead of leaving a
+half-migrated database serving traffic.
 
 ## Environment variables
 
 ### Required
 | Var | Purpose |
 |-----|---------|
-| `DATABASE_URL` | PostgreSQL DSN. Tables + migrations run on boot. |
+| `DATABASE_URL` | PostgreSQL DSN. Migrations are applied by the start command. |
 | `JWT_SECRET` | Signs session + OAuth-state tokens. Generate: `python -c "import secrets; print(secrets.token_urlsafe(48))"` |
 | `ADMIN_EMAILS` | Comma-separated admin emails (re-checked each login). |
 | `PUBLIC_BACKEND_URL` | This API's public origin — builds OAuth `redirect_uri`. |
@@ -44,7 +48,9 @@ if imported cards still reference images served through `/asset`.
 
 1. Set the **Required** vars + at least one login method (a provider pair, or nothing extra
    for email/password which works out of the box).
-2. Deploy. On boot the schema is created and migrations run (idempotent).
+2. Deploy. The start command runs `alembic upgrade head`, which builds the schema from
+   scratch on an empty database. An existing pre-Alembic database must be **stamped**
+   first — see [data-model.md](data-model.md#migrations--alembic).
 3. Sign in with an address listed in `ADMIN_EMAILS` (email/password is easiest to start).
    As an admin, your login **auto-claims** any pre-existing single-user data into your
    account — no manual step. (Manual re-run: `POST /api/admin/claim-orphans` with your
@@ -54,6 +60,14 @@ if imported cards still reference images served through `/asset`.
 
 ## Upgrades
 
-Additive migrations run automatically on each boot. When you add a DB column, also add an
-`ADD COLUMN IF NOT EXISTS` line to `_MIGRATIONS` (see [data-model.md](data-model.md)).
-No manual migration command is required.
+Migrations run on every deploy via the start command, so a release that changes the schema
+needs no manual step. When you add a column, generate a revision
+(`uv run alembic revision --autogenerate -m "…"`) and commit it with the model change —
+see [data-model.md](data-model.md#migrations--alembic).
+
+## Environments
+
+The Railway project `SRL` has two environments, **dev** and **prod**, each with its own
+Postgres. Both `SRL-BE` services currently deploy from the `main` branch of
+`nylinary/SRL-BE`, so a feature branch (e.g. `rework`) deploys nowhere until its service
+is pointed at it.

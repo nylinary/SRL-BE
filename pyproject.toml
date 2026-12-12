@@ -24,6 +24,7 @@ dependencies = [
     "bcrypt>=4.1",
     "pypdf>=4",
     "python-multipart>=0.0.9",
+    "alembic>=1.14",
 ]
 
 [project.optional-dependencies]

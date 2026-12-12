@@ -153,36 +153,13 @@ def normalise_dsn(database_url: str) -> str:
     return database_url
 
 
-# Additive, idempotent migrations for databases that predate the multi-user columns.
-# create_all() only creates missing *tables*; it never ALTERs an existing one, so the
-# user_id columns are added here. All statements are safe to run on every boot.
-_MIGRATIONS = [
-    "ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash VARCHAR",
-    "ALTER TABLE cards ADD COLUMN IF NOT EXISTS user_id VARCHAR NOT NULL DEFAULT ''",
-    "ALTER TABLE progress ADD COLUMN IF NOT EXISTS user_id VARCHAR NOT NULL DEFAULT ''",
-    "ALTER TABLE reviews ADD COLUMN IF NOT EXISTS user_id VARCHAR NOT NULL DEFAULT ''",
-    "ALTER TABLE fsrs_params ADD COLUMN IF NOT EXISTS user_id VARCHAR NOT NULL DEFAULT ''",
-    "ALTER TABLE cards ADD COLUMN IF NOT EXISTS source_extract_id VARCHAR",
-    "CREATE INDEX IF NOT EXISTS ix_cards_user_id ON cards (user_id)",
-    "CREATE INDEX IF NOT EXISTS ix_cards_created_at ON cards (created_at)",
-    "CREATE INDEX IF NOT EXISTS ix_progress_user_id ON progress (user_id)",
-    "CREATE INDEX IF NOT EXISTS ix_reviews_user_id ON reviews (user_id)",
-    "CREATE INDEX IF NOT EXISTS ix_fsrs_params_user_id ON fsrs_params (user_id)",
-]
-
-
-def run_migrations(engine) -> None:
-    from sqlalchemy import text
-
-    with engine.begin() as conn:
-        for statement in _MIGRATIONS:
-            conn.execute(text(statement))
-
-
 def make_engine(database_url: str):
+    """A pooled engine. Creates nothing: the schema is owned by Alembic.
+
+    Before the rework this function also ran ``create_all`` plus a hand-written list of
+    ``ADD COLUMN IF NOT EXISTS`` statements on every boot. Schema changes now live in
+    ``migrations/`` — see ``gitbook/migrate.py`` and ``docs/data-model.md``.
+    """
     from sqlmodel import create_engine
 
-    engine = create_engine(normalise_dsn(database_url), pool_pre_ping=True)
-    SQLModel.metadata.create_all(engine)  # new tables (users, oauth_accounts)
-    run_migrations(engine)                # add user_id to pre-existing tables
-    return engine
+    return create_engine(normalise_dsn(database_url), pool_pre_ping=True)

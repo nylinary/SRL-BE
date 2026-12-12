@@ -49,10 +49,15 @@ except Exception as error:
     print(f"SKIP repo: PostgreSQL unavailable ({type(error).__name__}).")
     sys.exit(1 if failures else 0)
 
+# Clean slate, built from the migrations (the DB name must contain "test", checked above).
 with psycopg.connect(URL, autocommit=True) as conn:
-    conn.execute("DROP TABLE IF EXISTS reading_items")
+    conn.execute("DROP SCHEMA public CASCADE")
+    conn.execute("CREATE SCHEMA public")
 
+from gitbook.migrate import upgrade_to_head  # noqa: E402
 from gitbook.models import make_engine  # noqa: E402
+
+upgrade_to_head(URL)
 from reading import ReadingRepository  # noqa: E402
 
 repo = ReadingRepository(make_engine(URL))

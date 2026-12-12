@@ -71,20 +71,44 @@ floats), `desired_retention`, `review_count`, `trained_at`.
 
 A user therefore never sees another user's cards, schedule, history, or weights.
 
-## Migrations
+## Migrations — Alembic
 
-`make_engine()` runs, in order:
-1. `SQLModel.metadata.create_all(engine)` — creates any missing tables (`users`,
-   `oauth_accounts`, …).
-2. `run_migrations(engine)` — idempotent `ALTER TABLE … ADD COLUMN IF NOT EXISTS` and
-   `CREATE INDEX IF NOT EXISTS`, safe to run on every boot. This is what adds `user_id`
-   (and `users.password_hash`) to databases created before those columns existed.
+The schema is owned by **Alembic** (`alembic.ini`, `migrations/`). `make_engine()` creates
+nothing: it hands back a pooled engine and nothing else. Migrations run on deploy, before
+the app starts (`railway.json` → `alembic upgrade head && uvicorn …`).
 
-There is no Alembic; the additive-only list in `models.py::_MIGRATIONS` is the migration
-history. To evolve the schema, add an idempotent statement there.
+The URL comes from the environment — `ALEMBIC_DATABASE_URL`, else `DATABASE_URL` — never
+from `alembic.ini`, which deliberately holds no URL. In-process callers (tests, scripts)
+pass it through `gitbook/migrate.py` instead.
 
-> **Adding a column?** Add the field to the model **and** an `ADD COLUMN IF NOT EXISTS`
-> line to `_MIGRATIONS`, or existing deployments won't get it.
+```bash
+uv run alembic upgrade head                     # apply
+uv run alembic revision --autogenerate -m "…"   # new revision from the models
+uv run alembic check                            # do models and database agree?
+uv run alembic current -v                       # where is this database?
+```
+
+| Revision | What it does |
+|---|---|
+| `b27a05841501` | **baseline** — the schema as deployed before the rework, so a fresh database can be built from migrations alone |
+| `03ad3972cb8c` | `CREATE EXTENSION IF NOT EXISTS vector` (pgvector, for topic/fact embeddings) |
+
+**Databases that predate Alembic are stamped, not upgraded.** Prod and dev already carried
+the baseline schema, so they were marked as being at it:
+
+```bash
+uv run alembic stamp b27a05841501     # or gitbook.migrate.stamp_baseline(url)
+```
+
+Running `upgrade` on such a database instead would fail on the first `CREATE TABLE`.
+
+Before Alembic, `make_engine` ran `create_all` plus a hand-written list of
+`ADD COLUMN IF NOT EXISTS` statements (`models._MIGRATIONS`) on every boot. That list is
+gone; its end state is exactly what the baseline revision creates.
+
+> **Adding a column?** Add the field to the model, then
+> `uv run alembic revision --autogenerate -m "…"`, read the generated file (autogenerate
+> is a draft, not an oracle), and commit it with the model change.
 
 ## Orphan rows & claiming
 

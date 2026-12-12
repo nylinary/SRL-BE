@@ -6,6 +6,8 @@
 cd backend
 uv sync                       # or: uv sync --extra optimizer  (for weight training)
 cp .env.example .env          # then fill in the values below
+createdb srl                  # any empty PostgreSQL database
+uv run alembic upgrade head   # build the schema (the app creates nothing itself)
 ```
 
 Minimum `.env` to boot:
@@ -41,15 +43,17 @@ TEST_DATABASE_URL=postgresql://postgres@localhost:5432/qt_test \
   uv run python tests/test_store.py
 ```
 
-`tests/test_store.py` recreates its tables and refuses to run against a DB whose name
-doesn't contain `test`.
+`tests/test_store.py` and `tests/test_reading.py` drop and rebuild the whole `public`
+schema **from the migrations** (so the suites exercise the migration path), and refuse to
+run against a database whose name doesn't contain `test`.
 
 ## Common tasks
 
 - **Add an endpoint** → `main.py`; add a Bearer dep (`get_current_user`) unless it's truly
   public; update [api-reference.md](api-reference.md).
-- **Add a table column** → the model in `gitbook/models.py` **and** an
-  `ADD COLUMN IF NOT EXISTS` line in `_MIGRATIONS`; update [data-model.md](data-model.md).
+- **Add a table column** → the model in `gitbook/models.py`, then
+  `uv run alembic revision --autogenerate -m "…"` and read the generated revision before
+  committing it; update [data-model.md](data-model.md).
 - **Add an OAuth provider** → extend `auth/oauth.py` (`SUPPORTED`, `authorize_url`, an
   `_exchange` branch) and `OAUTH_PROVIDERS` in `gitbook/config.py`; update
   [authentication.md](authentication.md).

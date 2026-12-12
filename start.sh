@@ -18,6 +18,10 @@ echo "› uv sync --extra optimizer"
 uv sync --extra optimizer --frozen
 
 # DATABASE_URL from the Postgres plugin is postgresql://… — the app normalises it to
-# the psycopg driver. Tables are created on first run. Railway provides $PORT.
+# the psycopg driver. The schema is owned by Alembic, so apply migrations before the app
+# starts: the app itself creates nothing. Railway provides $PORT.
+echo "› uv run alembic upgrade head"
+uv run alembic upgrade head
+
 echo "› starting uvicorn on :${PORT:-8000}"
 exec uv run uvicorn main:app --host 0.0.0.0 --port "${PORT:-8000}"
