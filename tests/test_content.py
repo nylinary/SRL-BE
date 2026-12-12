@@ -11,7 +11,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from content import (  # noqa: E402
-    doc_to_text, html_to_doc, markdown_to_doc, render_doc, text_to_doc,
+    doc_to_markdown, doc_to_text, html_to_doc, markdown_to_doc, render_doc, text_to_doc,
 )
 from gitbook.render import render_answer, render_inline  # noqa: E402
 
@@ -108,6 +108,49 @@ check("html table -> table node", [n["type"] for n in parsed["content"]] == ["ta
 cell = parsed["content"][0]["content"][1]["content"][0]
 check("cell has TipTap attrs", cell["attrs"] == {"colspan": 1, "rowspan": 1, "colwidth": None}, str(cell["attrs"]))
 check("cell keeps inline formatting", "<em>i</em>" in render_doc(parsed))
+
+print("\ndoc_to_markdown: marks nest, they do not repeat")
+# ProseMirror stores a flat mark list per text node, so one bold run arrives as several
+# nodes. Marking each separately emitted `**a****`b`**` — four asterisks, which renders
+# as literal asterisks. This is the pipeline's input format, so a mangled run goes
+# straight into a prompt.
+def para(*nodes):
+    return doc_to_markdown({"type": "doc",
+                            "content": [{"type": "paragraph", "content": list(nodes)}]})
+
+
+def t(text, *marks):
+    node = {"type": "text", "text": text}
+    if marks:
+        node["marks"] = [m if isinstance(m, dict) else {"type": m} for m in marks]
+    return node
+
+
+check("bold spans a code sub-run",
+      para(t("Декоратор с ", "bold"), t("if ... else", "bold", "code")) ==
+      "**Декоратор с `if ... else`**",
+      para(t("Декоратор с ", "bold"), t("if ... else", "bold", "code")))
+check("code nests innermost whatever the stored order",
+      para(t("wraps", "code", "bold")) == "**`wraps`**",
+      para(t("wraps", "code", "bold")))
+check("a split run is one pair of markers",
+      para(t("возвращает", "italic"), t(" обёртку", "italic")) == "*возвращает обёртку*",
+      para(t("возвращает", "italic"), t(" обёртку", "italic")))
+check("a link keeps its href and may hold marks",
+      para(t("см. ", {"type": "link", "attrs": {"href": "https://x"}}),
+           t("тут", {"type": "link", "attrs": {"href": "https://x"}}, "bold")) ==
+      "[см. **тут**](https://x)",
+      para(t("см. ", {"type": "link", "attrs": {"href": "https://x"}}),
+           t("тут", {"type": "link", "attrs": {"href": "https://x"}}, "bold")))
+check("two different links are not merged",
+      para(t("A", {"type": "link", "attrs": {"href": "a"}}),
+           t("B", {"type": "link", "attrs": {"href": "b"}})) == "[A](a)[B](b)",
+      para(t("A", {"type": "link", "attrs": {"href": "a"}}),
+           t("B", {"type": "link", "attrs": {"href": "b"}})))
+check("a fenced block keeps its newlines",
+      "```python\ndef f():\n    pass\n```" in
+      doc_to_markdown(markdown_to_doc("```python\ndef f():\n    pass\n```")),
+      doc_to_markdown(markdown_to_doc("```python\ndef f():\n    pass\n```")))
 
 print()
 if failures:

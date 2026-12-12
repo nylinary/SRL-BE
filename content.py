@@ -153,31 +153,69 @@ def doc_to_markdown(doc: dict | None) -> str:
     if not doc:
         return ""
 
-    def inline(nodes: list) -> str:
+    # Markdown nests marks, ProseMirror puts a flat list on every text node, so the
+    # same bold run arrives as several nodes and marking each one separately emits
+    # ``**a****`b`**`` — four asterisks, which renders as literal asterisks. The fix is
+    # to rebuild the nesting: one mark is opened around the whole run of nodes that
+    # carry it. ``code`` nests innermost whatever order it was stored in, because the
+    # inside of a backtick span is literal and ``` `**x**` ``` shows the asterisks.
+    NESTING = {"link": 0, "bold": 1, "italic": 2, "strike": 3, "code": 4}
+
+    def _key(mark: dict) -> tuple:
+        kind = mark.get("type")
+        if kind == "link":
+            return (kind, (mark.get("attrs") or {}).get("href", ""))
+        return (kind,)
+
+    def _open_close(mark: dict) -> tuple[str, str]:
+        kind = mark.get("type")
+        if kind == "bold":
+            return "**", "**"
+        if kind == "italic":
+            return "*", "*"
+        if kind == "code":
+            return "`", "`"
+        if kind == "strike":
+            return "~~", "~~"
+        if kind == "link":
+            href = (mark.get("attrs") or {}).get("href", "")
+            return "[", f"]({href})"
+        return "", ""
+
+    def render(spans: list[tuple[str, list]]) -> str:
         out = []
+        index = 0
+        while index < len(spans):
+            text, marks = spans[index]
+            if not marks:
+                out.append(text)
+                index += 1
+                continue
+            outer = marks[0]
+            key = _key(outer)
+            end = index + 1
+            while end < len(spans) and any(_key(m) == key for m in spans[end][1]):
+                end += 1
+            inner = [(t, [m for m in ms if _key(m) != key]) for t, ms in spans[index:end]]
+            opener, closer = _open_close(outer)
+            out.append(f"{opener}{render(inner)}{closer}")
+            index = end
+        return "".join(out)
+
+    def inline(nodes: list) -> str:
+        spans: list[tuple[str, list]] = []
         for node in nodes or []:
             if node.get("type") == "hardBreak":
-                out.append("  \n")
+                spans.append(("  \n", []))
                 continue
             text = node.get("text", "")
             if not text:
                 # An inline node we do not know (an image, say): keep any text it holds.
                 text = _node_text(node)
-            for mark in node.get("marks", []):
-                kind = mark.get("type")
-                if kind == "bold":
-                    text = f"**{text}**"
-                elif kind == "italic":
-                    text = f"*{text}*"
-                elif kind == "code":
-                    text = f"`{text}`"
-                elif kind == "strike":
-                    text = f"~~{text}~~"
-                elif kind == "link":
-                    href = (mark.get("attrs") or {}).get("href", "")
-                    text = f"[{text}]({href})"
-            out.append(text)
-        return "".join(out)
+            marks = sorted(node.get("marks", []) or [],
+                           key=lambda m: NESTING.get(m.get("type"), 9))
+            spans.append((text, marks))
+        return render(spans)
 
     def block(node: dict, depth: int = 0) -> list[str]:
         kind = node.get("type")
