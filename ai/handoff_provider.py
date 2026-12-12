@@ -63,6 +63,10 @@ class HandoffProvider:
         self.pending_dir = self.root / "pending"
         self.answers_dir = self.root / "answers"
         self.usage: list[dict[str, object]] = []
+        # What *this* run asked and has not got back. The queue on disk is a different
+        # thing: content-addressed ids mean an edited prompt leaves its old request
+        # there forever, and a resumed run does not re-ask what it reads from cache.
+        self.asked: list[Path] = []
 
     @property
     def configured(self) -> bool:
@@ -93,8 +97,24 @@ class HandoffProvider:
     def answer_path(self, role: str, request_id: str) -> Path:
         return self.answers_dir / f"{role}-{request_id}.json"
 
+    def asked_pending(self) -> list[Path]:
+        """What this run is actually waiting for, in the order it asked.
+
+        A step can write several requests — a passage asks the judge about each of its
+        statements — while the exception that stops it carries one path, so the run's own
+        list names one per step and understates the round. This is the full set, and
+        unlike :meth:`pending` it holds nothing abandoned by an earlier prompt.
+        """
+        return [path for path in self.asked
+                if not (self.answers_dir / f"{path.stem}.json").exists()]
+
     def pending(self) -> list[Path]:
-        """Every request still waiting for an answer, oldest first."""
+        """Every request in the queue still waiting for an answer, oldest first.
+
+        Includes requests **abandoned** by an edited prompt: ids are content-addressed,
+        so changing one word leaves the old request on disk for good. For what a run is
+        waiting on right now, use :meth:`asked_pending`.
+        """
         if not self.pending_dir.exists():
             return []
         waiting = [
@@ -121,6 +141,8 @@ class HandoffProvider:
             return self._load(answer_file, role, schema, tier, instruction, source)
 
         request_file = self.request_path(role, request_id)
+        if request_file not in self.asked:
+            self.asked.append(request_file)
         request_file.write_text(
             self._render_request(role, tier, schema, system, instruction, source,
                                  request_id, answer_file, effort, max_tokens),

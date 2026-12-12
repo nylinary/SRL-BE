@@ -124,8 +124,13 @@ def cmd_run(args) -> int:
     _print_cost(ctx.llm.cost_report())
 
     if run.pending:
-        print(f"\nwaiting for {len(run.pending)} answer(s):")
-        for path in run.pending:
+        # One step can write several requests — a passage asks the judge about each of
+        # its statements — but an exception carries one path, so run.pending names one
+        # per step and understates the round.
+        queue = (ctx.llm.asked_pending() if hasattr(ctx.llm, "asked_pending")
+                 else run.pending)
+        print(f"\nwaiting for {len(queue)} answer(s):")
+        for path in queue:
             print(f"  {path}")
         print("\nAnswer each file as described in it, then run the same command again.")
         return 2
@@ -324,8 +329,8 @@ def cmd_neighbours(args) -> int:
         print(f"{score:.3f}  {band:<9} {left.statement}")
         print(f"                 {right.statement}\n")
 
-    print(f"≥{SIMILARITY_REUSE:.2f} merged silently: {bands['same']}   "
-          f"{SIMILARITY_GREY:.2f}–{SIMILARITY_REUSE:.2f} asked the judge: {bands['grey']}   "
+    print(f"≥{SIMILARITY_REUSE:.3f} the same text, merged unasked: {bands['same']}   "
+          f"{SIMILARITY_GREY:.2f}–{SIMILARITY_REUSE:.3f} asked the judge: {bands['grey']}   "
           f"<{SIMILARITY_GREY:.2f} kept apart: {bands['different']}")
     print("Pairs already in the base are pairs the live run decided to keep apart: a "
           "high one here is a merge that did not happen.")

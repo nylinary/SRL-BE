@@ -28,7 +28,8 @@ from pathlib import Path
 
 from sqlmodel import Session
 
-from ai import AnswerPending, LlmError, LlmProvider, get_embedder, get_llm
+from ai import (AnswerPending, LlmError, LlmProvider, cosine, get_embedder,
+                get_llm)
 from content import CardRepository, doc_to_markdown, doc_to_text, markdown_to_doc
 from gitbook.knowledge import CardPoint, Fact, Passage, Topic
 from gitbook.knowledge_store import (
@@ -53,16 +54,23 @@ from .schemas import (
     TopicPlan,
 )
 
-# Below this, two things are different and nothing is asked. Above
-# ``SIMILARITY_REUSE`` they are the same and nothing is asked either. The band between
-# is the only place the LLM judge earns its cost.
+# Below this, two things are different and nothing is asked. Above it the judge is asked,
+# closest candidate first. The embedder's job ends at "these are worth comparing".
 #
-# Measured, not guessed (docs/REWORK.md § 11a): on the owner's own facts the weakest true
-# duplicate scored 0.68 and the strongest deliberately-distinct pair 0.85, so the two
-# populations overlap and no single threshold can split them. The floor is therefore set
-# below the weakest duplicate rather than above the noise: a missed call is a merge that
-# never happens, and the judge is the cheap tier — 35 facts cost about $0.001 to ask
-# about, against $0.45 to extract. Paying for a few certain answers beats guessing.
+# Measured, not guessed (docs/REWORK.md §§ 11a, 11b). Two findings set this floor low and
+# ``SIMILARITY_REUSE`` out of practical reach:
+#
+# - on the owner's own facts the weakest true duplicate scored 0.68 and the strongest
+#   deliberately-distinct pair 0.85, so the two populations overlap and no threshold
+#   splits them;
+# - five facts that differ only in the identifier they name (`__name__`, `__module__`,
+#   `__qualname__` …) score 0.87 to 0.98 — an embedding of a sentence barely carries the
+#   identifier, which here is the entire content. Half of them sat above the old 0.92 and
+#   would have been merged without anyone being asked.
+#
+# So the only question is which way to err, and the judge is the cheap tier: asking about
+# every fact of a card costs about $0.004 against $0.45 to extract them. A false merge
+# loses knowledge with no trace; a false split costs a duplicate card the owner can see.
 SIMILARITY_GREY = 0.65
 
 # How many neighbours the judge may be shown, closest first, stopping at the first "yes".
@@ -346,70 +354,111 @@ def extract_facts(ctx: Context, topic: Topic, passage: Passage) -> list[Fact]:
               if d.statement.strip()]
     vectors = {statement: ctx.embed(statement) for statement, _ in drafts}
 
-    # Ask every judge question this passage needs *before* writing anything. Under a
-    # transport that cannot answer inline (the handoff provider) the first unanswered
-    # question aborts the step, so asking them as we write would spend one round per
-    # statement — around a hundred for one card — and, worse, would persist the
-    # statements settled so far while the step reports itself as waiting: the next pass
-    # would see rows for this passage, return from its own guard, and the deferred
-    # statements would be lost. So: a read-only pass that collects the questions, then
-    # a writing pass in which every answer comes from cache and nothing can block.
+    # Decide every statement's fate before a single row is written, and ask every judge
+    # question the passage needs in one round.
     #
-    # A statement can be a duplicate of one created earlier in this same passage, which
-    # the read-only pass cannot see, so the writing pass may still discover a question.
-    # That converges — each round settles the questions it asked — and the common case
-    # is one round, not thirty.
-    deferred: AnswerPending | None = None
-    for statement, _ in drafts:
-        try:
-            _known_duplicate(ctx, statement, vectors[statement])
-        except AnswerPending as pending:
-            deferred = deferred or pending
-    if deferred is not None:
-        raise deferred
+    # Both halves were learned from runs. Asking as we write spends one round per
+    # statement under a transport that cannot answer inline (the handoff provider), and
+    # — far worse — commits the statements settled so far while the step reports itself
+    # as waiting: the next pass sees rows for this passage, returns from its own guard,
+    # and the rest are lost. A read-only pass over the stored facts is not enough either,
+    # because a statement can duplicate one earlier in this same batch, which no stored
+    # fact knows about yet; that is why the plan carries in-batch candidates too.
+    plan = _plan_facts(ctx, drafts, vectors)
 
     rows: list[Fact] = []
-    for statement, importance in drafts:
-        rows.append(_dedupe_fact(ctx, topic, passage, statement, importance,
-                                 vectors[statement]))
+    created: dict[int, Fact] = {}
+    for index, (statement, importance) in enumerate(drafts):
+        known, sibling = plan[index]
+        if known is not None:
+            # Known elsewhere: it gains this topic rather than being copied, and that
+            # shared membership is the overlap the topic graph is later built from.
+            ctx.facts.attach_topics(known.id, [topic.id])
+            rows.append(known)
+        elif sibling is not None:
+            rows.append(created[sibling])
+        else:
+            fact = ctx.facts.create(
+                ctx.user_id, statement=statement, topic_ids=[topic.id],
+                passage_id=passage.id, embedding=vectors[statement],
+                importance=importance,
+            )
+            created[index] = fact
+            rows.append(fact)
     return rows
 
 
-def _known_duplicate(ctx: Context, statement: str,
-                     embedding: list[float] | None) -> Fact | None:
-    """Which stored fact this statement merely restates, or ``None``.
+def _plan_facts(ctx: Context, drafts: list[tuple[str, str]],
+                vectors: dict[str, list[float] | None],
+                ) -> list[tuple[Fact | None, int | None]]:
+    """For each statement: the stored fact it restates, the earlier draft it restates,
+    or neither. Writes nothing; raises :class:`AnswerPending` if any answer is missing.
 
-    The embedder answers the clear cases by itself; the band between the thresholds goes
-    to the judge, closest candidate first, stopping at the first "yes". Read-only on
-    purpose: it is called twice per statement, once to collect the questions and once to
-    act on the answers.
+    A statement whose own question is still unanswered is assumed to be new while the
+    later ones are planned. That can ask a question that turns out unnecessary — a tenth
+    of a cent, cached — but it never skips one, and the step raises before writing either
+    way, so no half-decided passage reaches the database.
     """
+    decisions: list[tuple[Fact | None, int | None]] = []
+    deferred: AnswerPending | None = None
+
+    for index, (statement, _) in enumerate(drafts):
+        known: Fact | None = None
+        sibling: int | None = None
+        try:
+            for score, candidate in _candidates(ctx, index, drafts, vectors, decisions):
+                other = candidate.statement if isinstance(candidate, Fact) \
+                    else drafts[candidate][0]
+                same = score >= SIMILARITY_REUSE or ctx.llm.ask(
+                    "judge", SameThing,
+                    prompts.judge_same_fact(statement, other)).same
+                if same:
+                    if isinstance(candidate, Fact):
+                        known = candidate
+                    else:
+                        sibling = candidate
+                    break
+        except AnswerPending as pending:
+            deferred = deferred or pending
+        decisions.append((known, sibling))
+
+    if deferred is not None:
+        raise deferred
+    return decisions
+
+
+def _candidates(ctx: Context, index: int, drafts: list[tuple[str, str]],
+                vectors: dict[str, list[float] | None],
+                decisions: list[tuple[Fact | None, int | None]],
+                ) -> list[tuple[float, Fact | int]]:
+    """The nearest things this statement might be a restatement of, closest first.
+
+    Stored facts and the drafts already planned into their own fact, together: an
+    earlier draft of the same passage is as real a duplicate as a row in the table, and
+    ranking them apart would hide the closer one behind the farther.
+    """
+    statement = drafts[index][0]
+    embedding = vectors[statement]
     if embedding is None:
-        return None
-    near = ctx.facts.find_similar(ctx.user_id, embedding,
-                                  limit=JUDGE_CANDIDATES,
-                                  min_similarity=SIMILARITY_GREY)
-    for candidate, score in near:
-        if score >= SIMILARITY_REUSE:
-            return candidate
-        if ctx.llm.ask("judge", SameThing,
-                       prompts.judge_same_fact(statement, candidate.statement)).same:
-            return candidate
-    return None
+        return []
 
+    found: list[tuple[float, Fact | int]] = [
+        (score, fact) for fact, score in ctx.facts.find_similar(
+            ctx.user_id, embedding, limit=JUDGE_CANDIDATES,
+            min_similarity=SIMILARITY_GREY)
+    ]
+    for earlier in range(index):
+        if decisions[earlier] != (None, None):
+            continue  # that draft is not a fact of its own: its own candidate stands in
+        other = vectors[drafts[earlier][0]]
+        if other is None:
+            continue
+        score = cosine(embedding, other)
+        if score >= SIMILARITY_GREY:
+            found.append((score, earlier))
 
-def _dedupe_fact(ctx: Context, topic: Topic, passage: Passage, statement: str,
-                 importance: str, embedding: list[float] | None) -> Fact:
-    """The same statement twice is one fact in two topics — that is the overlap signal."""
-    known = _known_duplicate(ctx, statement, embedding)
-    if known is not None:
-        ctx.facts.attach_topics(known.id, [topic.id])
-        return known
-
-    return ctx.facts.create(
-        ctx.user_id, statement=statement, topic_ids=[topic.id],
-        passage_id=passage.id, embedding=embedding, importance=importance,
-    )
+    found.sort(key=lambda row: -row[0])
+    return found[:JUDGE_CANDIDATES]
 
 
 # ------------------------------------------------------------------- step 6: cards

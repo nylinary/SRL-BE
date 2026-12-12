@@ -53,14 +53,21 @@ number of passages.
 
 ## Deduplication is two-tier
 
-Everywhere a topic or a fact might already exist, the embedder decides the easy cases by
-cosine distance and the LLM judge is asked only about the band between the thresholds:
+Everywhere a topic or a fact might already exist, the embedder finds the candidates by
+cosine distance and the LLM judge decides:
 
 ```
-similarity ≥ 0.92  →  the same thing, reused          (SIMILARITY_REUSE)
-0.65 … 0.92        →  ask the judge, closest first    (SIMILARITY_GREY)
-< 0.65             →  different, nothing asked
+similarity ≥ 0.999  →  the same text, reused unasked   (SIMILARITY_REUSE)
+0.65 … 0.999        →  ask the judge, closest first    (SIMILARITY_GREY)
+< 0.65              →  different, nothing asked
 ```
+
+**Nothing merges without being asked.** The top threshold is effectively "the same
+string": five facts differing only in the identifier they name (`__name__`, `__module__`,
+`__qualname__` …) score 0.87 to 0.98, because an embedding of a sentence barely carries
+the identifier — which here is the whole content of the fact. Half of them sat above the
+0.92 this used to be, and would have been merged with no call and no trace. Measured in
+REWORK.md § 11b; on three real cards the judge cost 0.46% of the run.
 
 The judge sees up to `JUDGE_CANDIDATES` (3) neighbours, closest first, and stops at the
 first "yes": one is not enough, because two statements about the same mechanism can
@@ -72,14 +79,17 @@ is the overlap signal the topic graph is later built from.
 **The floor is low on purpose.** Measured on the owner's own facts (REWORK.md § 11a) the
 two populations overlap — the weakest true duplicate scored 0.68 and the strongest
 deliberately-distinct pair 0.85 — so no threshold splits them and the only question is
-which way to err. The judge is the cheap tier: asking about all 35 facts of a card costs
-about $0.001, against $0.45 to extract them. So the floor sits *below* the weakest
-duplicate and the judge decides, rather than a threshold deciding silently.
+which way to err. The judge is the cheap tier, so the floor sits *below* the weakest
+duplicate and the judge decides.
 
-All of a passage's judge questions are asked in one round, before anything is written.
-Asking as we write would spend one round per statement under the handoff provider, and
-would persist the statements settled so far while reporting the step as waiting — the next
-pass would then see rows for the passage, return from its own guard, and drop the rest.
+Every statement of a passage is decided before any of them is written, and the
+candidates include the passage's own earlier statements, not only stored facts. Both
+halves came from runs. Asking as we write spends one round per statement under the
+handoff provider and — far worse — commits the statements settled so far while the step
+reports itself as waiting: the next pass sees rows for the passage, returns from its own
+guard, and the rest are lost. And a statement's real duplicate is often a sibling in the
+same batch (the five `wraps` attribute facts are each other's nearest neighbours), which
+no stored fact knows about yet.
 
 > **With `EMBEDDINGS_PROVIDER=hash` only exact duplicates merge.** The hash embedder has
 > no semantics, so the judge is never reached and near-duplicates survive. Fine for tests,

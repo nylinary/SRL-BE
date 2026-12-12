@@ -429,6 +429,38 @@ check("once answered, the deferred statements land",
 check("and the first passage was not re-read",
       answered.calls.count("facts") == 1, str(answered.calls))
 
+print("two statements of one passage that restate each other")
+# The stored facts know nothing about a duplicate *inside* the batch being planned, so
+# this pair is only caught if in-batch candidates are planned alongside the stored ones.
+# Found by the second real run: the five "wraps copies __name__ / __module__ / …" facts
+# are each other's nearest neighbours, not anything already in the table.
+TWIN_A = "Обёртка получает имя оригинальной функции"
+TWIN_B = "Имя оригинальной функции переносится на обёртку"
+twins = StubProvider(
+    overrides={"plan": {"language": "ru",
+                        "topics": [{"title": "Имена обёрток", "scope": "Имена.",
+                                    "expected_facts": 2, "parent": None}],
+                        "dropped": ""},
+               "judge": {"same": True, "reason": "одно и то же"}},
+    queues={"facts": [
+        {"facts": [{"statement": TWIN_A, "importance": "core"},
+                   {"statement": TWIN_B, "importance": "core"}]},
+    ]},
+)
+ctx = make_context(twins, AngleEmbedder({TWIN_A: 0.0, TWIN_B: 25.0}, plane=2))
+twin_source = ingest_text(ctx, "Имена обёрток", MATERIAL)
+run_source(ctx, twin_source)
+names = next(t for t in ctx.topics.list(USER) if t.title == "Имена обёрток")
+kept = ctx.facts.list_for_topic(USER, names.id)
+check("the judge was asked about the pair inside the passage",
+      "judge" in twins.calls, str(twins.calls))
+written = [f.statement for f in kept]
+check("and the second wording was not written again",
+      TWIN_A in written and TWIN_B not in written, str(written))
+twin_fact = next(f for f in kept if f.statement == TWIN_A)
+check("the surviving fact carries a card",
+      len(ctx.cards.for_facts(USER, [twin_fact.id])) >= 1)
+
 print("the critic archives what it cannot fix")
 unfixable = StubProvider(
     overrides={

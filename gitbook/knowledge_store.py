@@ -34,10 +34,15 @@ from .knowledge import (
     TopicEdge,
 )
 
-# How close two embeddings must be to count as the same thing. Deliberately high: a
-# false merge silently loses knowledge, a false split only costs a duplicate card the
-# owner can merge later. Tuned by measurement in stage 2 — see docs/REWORK.md.
-SIMILARITY_REUSE = 0.92
+# How close two embeddings must be to merge **without asking anyone**. Effectively
+# "the same text": the measurement in docs/REWORK.md § 11b found no lower value that is
+# safe. Five facts differing only in the identifier they name — `__name__`, `__module__`,
+# `__qualname__` … — score 0.87 to 0.98, because the identifier is the one thing an
+# embedding of a sentence does not carry, and it is the whole content of the fact. Any
+# threshold low enough to catch real paraphrases also merges those, silently, and a false
+# merge loses knowledge with no trace. So the embedder only *finds candidates* now; the
+# judge decides, at a tenth of a cent a question.
+SIMILARITY_REUSE = 0.999
 
 
 def _new_id() -> str:

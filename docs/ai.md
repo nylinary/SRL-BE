@@ -134,8 +134,10 @@ re-sent is a cost question rather than a correctness one.
 ## `ai/embedder.py` — the cheap half of deduplication
 
 "Is this fact already in the graph?" and "is this topic already here?" get asked thousands
-of times. Asking an LLM each time is the most expensive way to answer, so the main path is
-a pgvector lookup and the LLM judges only the grey zone between the thresholds.
+of times. Asking an LLM about every pair is the most expensive way to answer, so a pgvector
+lookup narrows thousands of possibilities to at most three candidates and the LLM decides
+between those. It does decide: a threshold deciding by itself merged facts that differ
+only in an identifier — see docs/pipeline.md and REWORK.md § 11b.
 
 No major vendor's chat API doubles as an embeddings endpoint, so the provider is separate
 and swappable via `EMBEDDINGS_PROVIDER`:
