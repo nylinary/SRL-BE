@@ -116,10 +116,19 @@ class Settings:
     frontend_url: str              # where to send the browser back after login
     oauth: dict[str, "OAuthCreds"]
     daily_card_limit: int
+    # --- AI pipeline (the rework) ---
+    anthropic_api_key: str
+    embeddings_provider: str       # 'local' (sentence-transformers on CPU) | 'hash' (tests)
+    embeddings_model: str
 
     @property
     def has_token(self) -> bool:
         return bool(self.token)
+
+    @property
+    def ai_configured(self) -> bool:
+        """Whether the AI pipeline can run. The app serves cards fine without it."""
+        return bool(self.anthropic_api_key)
 
     @property
     def source_dir(self) -> str:
@@ -160,6 +169,10 @@ class Settings:
             frontend_url=os.environ.get("FRONTEND_URL", "").rstrip("/"),
             oauth=_load_oauth(),
             daily_card_limit=int(os.environ.get("DAILY_CARD_LIMIT", "1000")),
+            anthropic_api_key=os.environ.get("ANTHROPIC_API_KEY", "").strip(),
+            embeddings_provider=os.environ.get("EMBEDDINGS_PROVIDER", "local").strip(),
+            embeddings_model=os.environ.get(
+                "EMBEDDINGS_MODEL", "intfloat/multilingual-e5-small").strip(),
         )
 
 

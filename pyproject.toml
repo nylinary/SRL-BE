@@ -25,12 +25,18 @@ dependencies = [
     "pypdf>=4",
     "python-multipart>=0.0.9",
     "alembic>=1.14",
+    "anthropic>=1,<2",
 ]
 
 [project.optional-dependencies]
 # FSRS weight training for the Settings tab. Pulls in torch/numpy/pandas/tqdm.
 #   uv sync --extra optimizer
 optimizer = ["fsrs[optimizer]>=6,<7", "torch"]
+
+# Local embeddings for fact dedup / topic reuse (ai/embedder.py). Pulls sentence-
+# transformers and torch; without it set EMBEDDINGS_PROVIDER=hash.
+#   uv sync --extra embeddings
+embeddings = ["sentence-transformers>=3"]
 
 # On Linux the default torch is the ~2.5 GB CUDA build; there's no GPU on Railway, so
 # pull the lean CPU-only wheel instead (~200 MB). macOS keeps its normal PyPI wheel.

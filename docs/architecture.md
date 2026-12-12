@@ -7,6 +7,9 @@
 - **py-fsrs** — the FSRS spaced-repetition model and optimizer.
 - **PyJWT** — session + OAuth-state tokens. **bcrypt** — password hashing. **httpx** —
   OAuth provider calls.
+- **Alembic** — schema migrations (`migrations/`); the app creates no tables itself.
+- **anthropic** — the Claude calls behind the AI pipeline (`ai/`), with **pgvector** in
+  the same database for embeddings.
 - **uv** — dependency and virtualenv management (Python 3.11–3.12; the optimizer needs
   torch, which has no 3.13 wheels yet).
 
@@ -16,6 +19,10 @@
 backend/
 ├── main.py                # FastAPI app: routes, request/response shaping, wiring
 ├── content.py             # ProseMirror render + CardRepository (per-user CRUD)
+├── ai/
+│   ├── llm.py             # the only module that calls Claude; role→model map
+│   └── embedder.py        # the only module that makes vectors; local | hash providers
+├── migrations/            # Alembic: env.py + versions/ (the schema's history)
 ├── auth/
 │   ├── tokens.py          # issue/read our session JWT and the OAuth state token
 │   ├── oauth.py           # provider configs + code→profile exchange (4 providers)
@@ -24,12 +31,14 @@ backend/
 │   └── deps.py            # get_current_user / require_admin FastAPI dependencies
 ├── gitbook/               # legacy package name; now the app core
 │   ├── config.py          # Settings.from_env() — all configuration
-│   ├── models.py          # SQLModel tables + engine factory + idempotent migrations
+│   ├── models.py          # SQLModel tables + engine factory (creates nothing)
+│   ├── migrate.py         # running Alembic in-process (tests, scripts)
 │   ├── store.py           # ReviewStore: per-user FSRS state + scheduler cache
 │   ├── optimizer.py       # OptimizerService: per-user weight training
 │   ├── render.py          # GitBook markdown → HTML (used only by /asset-era content)
 │   └── source.py          # GitLab asset proxy (backs /asset)
-└── tests/                 # test_auth, test_content, test_parser, test_store
+└── tests/                 # test_ai, test_auth, test_content, test_parser,
+                        # test_reading, test_store
 ```
 
 > The `gitbook/` package keeps its name for git history; it is the application core, not
@@ -39,16 +48,16 @@ backend/
 
 ```
 settings = get_settings()                 # env → Settings (cached)
-store    = open_store(settings)           # engine + create_all + run_migrations
+store    = open_store(settings)           # pooled engine (the schema is Alembic's)
 cards    = CardRepository(store.engine)
 optimizer= OptimizerService(store, settings)
 users    = UserRepository(store.engine)
 bind_users(users)                         # makes deps.get_current_user work
 ```
 
-`open_store` runs `SQLModel.metadata.create_all` (new tables) and then `run_migrations`
-(additive `ALTER TABLE … ADD COLUMN IF NOT EXISTS` for databases that predate a column).
-See [data-model.md](data-model.md).
+`open_store` only builds the engine. The schema belongs to Alembic and is applied before
+the app starts (`alembic upgrade head` in the start command), so a half-migrated database
+never serves traffic. See [data-model.md](data-model.md#migrations--alembic).
 
 ## Request flow (an authenticated call)
 

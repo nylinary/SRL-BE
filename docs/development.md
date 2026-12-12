@@ -4,7 +4,8 @@
 
 ```bash
 cd backend
-uv sync                       # or: uv sync --extra optimizer  (for weight training)
+uv sync                       # add --extra optimizer (FSRS training) and/or
+                              # --extra embeddings (local embedding model)
 cp .env.example .env          # then fill in the values below
 createdb srl                  # any empty PostgreSQL database
 uv run alembic upgrade head   # build the schema (the app creates nothing itself)
@@ -34,6 +35,7 @@ uv run uvicorn main:app --reload --port 8000
 ## Tests
 
 ```bash
+uv run python tests/test_ai.py          # role→model map, embedder shape (no network)
 uv run python tests/test_auth.py        # JWT + OAuth URL building (no DB)
 uv run python tests/test_content.py     # ProseMirror render / html_to_doc (no DB)
 uv run python tests/test_parser.py      # GitBook markdown parser (no DB)

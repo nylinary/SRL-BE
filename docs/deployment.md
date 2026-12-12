@@ -34,6 +34,15 @@ half-migrated database serving traffic.
 Register each app with redirect URI `{PUBLIC_BACKEND_URL}/api/auth/{provider}/callback` —
 see [authentication.md](authentication.md#registering-the-oauth-apps).
 
+### AI pipeline (optional — the app serves cards without it)
+| Var | Default | Purpose |
+|-----|---------|---------|
+| `ANTHROPIC_API_KEY` | — | Claude calls behind the card-generation pipeline. |
+| `EMBEDDINGS_PROVIDER` | `local` | `local` (sentence-transformers on CPU) or `hash` (tests). |
+| `EMBEDDINGS_MODEL` | `intfloat/multilingual-e5-small` | 384-dimensional; the dimension is part of the schema. |
+
+See [ai.md](ai.md).
+
 ### FSRS (optional)
 `FSRS_RETENTION` (0.9) · `FSRS_MAX_INTERVAL` (36500) · `FSRS_ENABLE_FUZZ` (true) ·
 `FSRS_PARAMETERS` (blank = library defaults). See [spaced-repetition.md](spaced-repetition.md).

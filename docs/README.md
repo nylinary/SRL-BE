@@ -12,6 +12,7 @@ schedule, review history, and trained FSRS weights.
 | Doc | What's in it |
 |-----|--------------|
 | [REWORK.md](REWORK.md) | **The SRL rework: plan, decisions, progress — read this first** |
+| [ai.md](ai.md) | The AI layer: typed Claude calls, role→model map, embeddings |
 | [architecture.md](architecture.md) | Components, request flow, tech stack, module map |
 | [authentication.md](authentication.md) | Social + email/password login, JWT, admin, provider setup |
 | [data-model.md](data-model.md) | Tables, per-user scoping, migrations, orphan claiming |
