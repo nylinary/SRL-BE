@@ -37,7 +37,11 @@ see [authentication.md](authentication.md#registering-the-oauth-apps).
 ### AI pipeline (optional — the app serves cards without it)
 | Var | Default | Purpose |
 |-----|---------|---------|
-| `ANTHROPIC_API_KEY` | — | Claude calls behind the card-generation pipeline. |
+| `LLM_PROVIDER` | `anthropic` | Which transport answers the pipeline: `anthropic`, `handoff` (requests to files, no key), `openai` (any compatible endpoint). |
+| `ANTHROPIC_API_KEY` | — | Claude calls behind the card-generation pipeline (`LLM_PROVIDER=anthropic`). |
+| `LLM_BASE_URL` · `LLM_API_KEY` | — | The endpoint for `LLM_PROVIDER=openai`. |
+| `LLM_MODEL_STRONG` · `_MEDIUM` · `_CHEAP` | — | Model per tier; required for `openai`, optional override for `anthropic`. |
+| `LLM_HANDOFF_DIR` | `var/llm` | Where `handoff` writes requests and reads answers. |
 | `EMBEDDINGS_PROVIDER` | `local` | `local` (sentence-transformers on CPU) or `hash` (tests). |
 | `EMBEDDINGS_MODEL` | `intfloat/multilingual-e5-small` | 384-dimensional; the dimension is part of the schema. |
 

@@ -117,7 +117,17 @@ class Settings:
     oauth: dict[str, "OAuthCreds"]
     daily_card_limit: int
     # --- AI pipeline (the rework) ---
+    # Which transport answers the pipeline's prompts: 'anthropic' (the Claude API),
+    # 'handoff' (written to files, answered by the session driving the run — no key, no
+    # quota), or 'openai' (any OpenAI-compatible endpoint: OpenRouter, Groq, a local
+    # Ollama). See ai/llm.py and docs/ai.md.
+    llm_provider: str
     anthropic_api_key: str
+    llm_base_url: str              # 'openai' provider: e.g. https://openrouter.ai/api/v1
+    llm_api_key: str               # 'openai' provider; empty for a local server
+    llm_models: dict[str, str]     # tier → model name, for the 'openai' provider
+    llm_strict_schema: bool        # ask the endpoint to enforce the JSON schema
+    llm_handoff_dir: str           # where 'handoff' writes requests and reads answers
     embeddings_provider: str       # 'local' (sentence-transformers on CPU) | 'hash' (tests)
     embeddings_model: str
 
@@ -127,7 +137,16 @@ class Settings:
 
     @property
     def ai_configured(self) -> bool:
-        """Whether the AI pipeline can run. The app serves cards fine without it."""
+        """Whether the AI pipeline can run. The app serves cards fine without it.
+
+        Each transport has its own prerequisite: the Claude API needs a key, an
+        OpenAI-compatible endpoint needs a URL and at least one model name, and the
+        handoff provider needs nothing at all — that is the point of it.
+        """
+        if self.llm_provider == "handoff":
+            return True
+        if self.llm_provider == "openai":
+            return bool(self.llm_base_url and any(self.llm_models.values()))
         return bool(self.anthropic_api_key)
 
     @property
@@ -169,7 +188,17 @@ class Settings:
             frontend_url=os.environ.get("FRONTEND_URL", "").rstrip("/"),
             oauth=_load_oauth(),
             daily_card_limit=int(os.environ.get("DAILY_CARD_LIMIT", "1000")),
+            llm_provider=os.environ.get("LLM_PROVIDER", "anthropic").strip().lower(),
             anthropic_api_key=os.environ.get("ANTHROPIC_API_KEY", "").strip(),
+            llm_base_url=os.environ.get("LLM_BASE_URL", "").strip().rstrip("/"),
+            llm_api_key=os.environ.get("LLM_API_KEY", "").strip(),
+            llm_models={
+                tier: os.environ.get(f"LLM_MODEL_{tier.upper()}", "").strip()
+                for tier in ("strong", "medium", "cheap")
+            },
+            llm_strict_schema=os.environ.get(
+                "LLM_STRICT_SCHEMA", "1").strip().lower() not in ("0", "false", "no"),
+            llm_handoff_dir=os.environ.get("LLM_HANDOFF_DIR", "var/llm").strip(),
             embeddings_provider=os.environ.get("EMBEDDINGS_PROVIDER", "local").strip(),
             embeddings_model=os.environ.get(
                 "EMBEDDINGS_MODEL", "intfloat/multilingual-e5-small").strip(),

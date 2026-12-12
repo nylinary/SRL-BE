@@ -8,8 +8,8 @@
 - **PyJWT** — session + OAuth-state tokens. **bcrypt** — password hashing. **httpx** —
   OAuth provider calls.
 - **Alembic** — schema migrations (`migrations/`); the app creates no tables itself.
-- **anthropic** — the Claude calls behind the AI pipeline (`ai/`), with **pgvector** in
-  the same database for embeddings.
+- **anthropic** — the Claude calls behind the AI pipeline (`ai/`), one adapter among
+  three (see [ai.md](ai.md)), with **pgvector** in the same database for embeddings.
 - **uv** — dependency and virtualenv management (Python 3.11–3.12; the optimizer needs
   torch, which has no 3.13 wheels yet).
 
@@ -20,7 +20,10 @@ backend/
 ├── main.py                # FastAPI app: routes, request/response shaping, wiring
 ├── content.py             # ProseMirror render + CardRepository (per-user CRUD)
 ├── ai/
-│   ├── llm.py             # the only module that calls Claude; role→model map
+│   ├── llm.py             # the contract: role→tier, the provider protocol, the factory
+│   ├── anthropic_provider.py  # the Claude API: structured outputs, prompt caching
+│   ├── openai_provider.py     # any OpenAI-compatible endpoint (OpenRouter, Ollama…)
+│   ├── handoff_provider.py    # no API: requests to files, answered by the driver
 │   └── embedder.py        # the only module that makes vectors; local | hash providers
 ├── migrations/            # Alembic: env.py + versions/ (the schema's history)
 ├── auth/

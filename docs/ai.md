@@ -1,20 +1,19 @@
 # The AI layer
 
-Two modules, one job each. `ai/llm.py` is the only place that talks to Claude;
-`ai/embedder.py` is the only place that produces vectors. Everything else in the pipeline
-goes through them, so a model can be re-pointed or a provider swapped in one file.
+Two concerns, kept apart. `ai/llm.py` holds the **contract** — what a pipeline step may
+ask for — and one adapter per transport sits beside it. `ai/embedder.py` is the only place
+that produces vectors.
 
 Nothing here runs unless a pipeline step is invoked: the app serves and schedules existing
-cards with no API key configured (`Settings.ai_configured` is how you check).
+cards with no AI configured at all (`Settings.ai_configured` is how you check).
 
-## `ai/llm.py` — typed calls to Claude
+## The contract
 
-Each step hands over a Pydantic model and gets a validated instance back (structured
-outputs via `client.messages.parse`), so no step parses free text and a malformed answer
-fails at the boundary instead of halfway down the pipeline.
+A step names a **role** and hands over a **Pydantic schema**. It never names a model, a
+vendor, or an endpoint.
 
 ```python
-from ai import Llm
+from ai import get_llm
 from pydantic import BaseModel
 
 class TopicPlan(BaseModel):
@@ -22,34 +21,115 @@ class TopicPlan(BaseModel):
     scope: str
     expected_facts: int
 
-plan = Llm().ask("plan", TopicPlan, "Split this document into topics…", source=document_text)
+plan = get_llm(settings).ask("plan", TopicPlan, "Split this document into topics…",
+                             source=document_text)
 ```
 
-`source` is the material a step works on. It goes first in the request and is marked as
-the cache prefix, because steps 4–8 all re-read the same text — see
-[REWORK.md](REWORK.md#7-ии-пайплайн).
+`source` is the material the step works on. It goes first in the request, because
+providers that cache a prompt prefix charge the repeated part once — steps 4–8 all re-read
+the same text (see [REWORK.md](REWORK.md#7-ии-пайплайн)).
 
-### Role → model
+A malformed answer raises `LlmError` at the boundary with the schema's own message,
+instead of surfacing halfway down the pipeline as a missing dictionary key.
 
-Pipeline code names a **role**, never a model. Costs per 1M tokens (input/output):
-`claude-opus-5-5` $4/$20 · `claude-sonnet-5-5` $2/$10 · `claude-haiku-5-5` $0.10/$0.50.
+### Roles map to a tier, not to a model
 
-| Role | What it does | Model |
+A role says how hard its job is; each provider maps the three tiers onto its own
+catalogue. That is what makes a vendor swap a setting rather than a rewrite of eight call
+sites.
+
+| Role | What it does | Tier |
 |---|---|---|
-| `plan` | document → tree of topics | `claude-opus-5-5` |
-| `split` | topic text → passages, one thought each | `claude-opus-5-5` |
-| `facts` | passage → atomic statements, core/detail | `claude-opus-5-5` |
-| `cards` | fact → 1–2 atomic cards | `claude-opus-5-5` |
-| `synthesis` | topic → synthesis card + checklist points | `claude-opus-5-5` |
-| `critic` | is this card faithful, unambiguous, hint-free? | `claude-sonnet-5-5` |
-| `judge` | same topic / same fact? (only the grey zone) | `claude-haiku-5-5` |
-| `moderation` | classify an upload before anything is generated | `claude-haiku-5-5` |
+| `plan` | document → tree of topics | strong |
+| `split` | topic text → passages, one thought each | strong |
+| `facts` | passage → atomic statements, core/detail | strong |
+| `cards` | fact → 1–2 atomic cards | strong |
+| `synthesis` | topic → synthesis card + checklist points | strong |
+| `critic` | is this card faithful, unambiguous, hint-free? | medium |
+| `judge` | same topic / same fact? (only the grey zone) | cheap |
+| `moderation` | classify an upload before anything is generated | cheap |
 
-`effort` ("low"…"max") is accepted per call and left unset by default. Per-step levels are
-a stage-2 decision: they only mean something once a real run has been measured.
+`effort` ("low"…"max") is accepted per call and ignored by providers that have no such
+knob. Per-step levels are a stage-2 decision: they only mean something once a real run has
+been measured.
 
-`Llm.cost_report()` returns one row per call (model, input/output tokens, cache hits) —
-that is where the pipeline's cost measurement comes from.
+`cost_report()` returns one row per call — that is where the pipeline's cost measurement
+comes from.
+
+## The providers
+
+Pick one with `LLM_PROVIDER`.
+
+| `LLM_PROVIDER` | Module | What it is |
+|---|---|---|
+| `anthropic` (default) | `ai/anthropic_provider.py` | the Claude Messages API: structured outputs enforced server-side, prompt caching, real token usage and a priced cost report |
+| `handoff` | `ai/handoff_provider.py` | no API at all — requests are written to files and answered by whoever is driving the run |
+| `openai` | `ai/openai_provider.py` | any OpenAI-compatible endpoint: OpenRouter, Groq, Together, a local Ollama or LM Studio |
+
+### `anthropic`
+
+Tier → model, with USD per 1M tokens (input/output):
+
+| Tier | Model | Price |
+|---|---|---|
+| strong | `claude-opus-5-5` | $4 / $20 |
+| medium | `claude-sonnet-5-5` | $2 / $10 |
+| cheap | `claude-haiku-5-5` | $0.10 / $0.50 |
+
+Cache reads are charged a tenth of the input rate and cache writes 1.25×, which is what
+`cost_report()`'s `usd` already accounts for. Override a tier with `LLM_MODEL_STRONG` and
+friends.
+
+### `handoff` — the pipeline without an API
+
+The pipeline's quality has to be judged before any money is spent on it, and an API quota
+is finite. Under this provider a step builds exactly the prompt it would have sent, writes
+it to a file, and stops. Whoever is driving the run — a Claude Code session, or the owner
+in an editor — writes the answer back as JSON, and it is validated against the very same
+schema the API path uses. **Same steps, same prompts, same contract; only the transport
+differs.**
+
+```
+var/llm/                       # LLM_HANDOFF_DIR, gitignored
+├── pending/facts-6b1f….md     # the request: role, system, instruction, source, schema
+└── answers/facts-6b1f….json   # the answer: JSON for that schema, nothing else
+```
+
+How a run goes:
+
+1. the step calls `ask()`; the request lands in `pending/` and `AnswerPending` is raised,
+   carrying the file's path;
+2. the caller catches it and carries on with the other items, so **one pass produces every
+   unanswered request** rather than stopping at the first;
+3. the driver answers each one in `answers/`;
+4. the same command is run again — answers already on disk come back immediately.
+
+Request ids are content-addressed (a hash of role, schema, system, instruction and
+source), which is what makes step 4 work: an identical request is a question already
+answered, and changing a prompt by one word asks a genuinely new one. The `answers/`
+directory therefore doubles as a replayable transcript of every decision a run made —
+which is the thing stage 2 has to judge.
+
+Since there are no usage numbers to report, `cost_report()` estimates tokens from text
+length and prices them against the Claude model that tier would have used
+(`projected_usd`). Treat it as an order of magnitude, never as a bill.
+
+### `openai` — one adapter for every compatible endpoint
+
+Configured by `LLM_BASE_URL`, `LLM_API_KEY` (omit for a local server) and one model name
+per tier: `LLM_MODEL_STRONG`, `LLM_MODEL_MEDIUM`, `LLM_MODEL_CHEAP`. There are no default
+model names on purpose — every endpoint names its models differently, and a stale guess
+fails as a confusing 404 instead of a clear "configure this".
+
+**Schema enforcement degrades, it does not disappear.** The adapter asks for
+`response_format: json_schema` first. An endpoint that does not implement it answers
+400/422, so the call is retried once as `json_object` with the schema pasted into the
+prompt; the answer is validated locally either way, and `json_schema_mode` in the cost
+report says which path was taken. A weaker model will fail validation more often — that is
+information about the model, not a crash.
+
+No prompt caching here: the vendors that offer it do so differently, and `source` being
+re-sent is a cost question rather than a correctness one.
 
 ## `ai/embedder.py` — the cheap half of deduplication
 
@@ -57,8 +137,8 @@ that is where the pipeline's cost measurement comes from.
 of times. Asking an LLM each time is the most expensive way to answer, so the main path is
 a pgvector lookup and the LLM judges only the grey zone between the thresholds.
 
-Anthropic has no embeddings endpoint, so the provider is separate and swappable via
-`EMBEDDINGS_PROVIDER`:
+No major vendor's chat API doubles as an embeddings endpoint, so the provider is separate
+and swappable via `EMBEDDINGS_PROVIDER`:
 
 | Provider | What it is | Cost |
 |---|---|---|
@@ -73,7 +153,18 @@ Whether the local model's memory footprint is acceptable in the service is open 
 
 ## Tests
 
-`uv run python tests/test_ai.py` — no network, no model download: the role registry, the
-clear failure when the key is missing, and the test embedder's shape and determinism. The
-real calls are exercised by the stage-2 pipeline run on one real topic, where the point is
-output quality and cost, not assertions.
+`uv run python tests/test_ai.py` — no vendor, no model download, no spend:
+
+- the role→tier registry, and that the yes/no steps are not sitting on an expensive model;
+- the **handoff** provider end to end: the request file's contents, an answer validated
+  from disk, the same request not asked twice, a changed prompt asked again, a fenced
+  answer tolerated, a wrong-shaped answer rejected with the schema's error;
+- the **openai** adapter against a stub HTTP server on localhost: the request shape, the
+  bearer token, source before instruction, the `json_schema` → `json_object` fallback, and
+  the 500 / empty-reply / schema-rejected paths;
+- the **anthropic** adapter's refusal to run without a key, with an error naming both the
+  variable and the two alternatives;
+- the embedder's shape, normalisation and determinism.
+
+The real calls are exercised by the stage-2 pipeline run on one real topic, where the point
+is output quality and cost, not assertions.
