@@ -24,11 +24,14 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from ai.embedder import cosine  # noqa: E402
 from ai.handoff_provider import HandoffProvider  # noqa: E402
 from content import doc_to_markdown  # noqa: E402
 from gitbook.config import Settings, load_dotenv  # noqa: E402
 from gitbook.knowledge import CardPoint  # noqa: E402
+from gitbook.knowledge_store import SIMILARITY_REUSE  # noqa: E402
 from pipeline.steps import (  # noqa: E402
+    SIMILARITY_GREY,
     Context,
     build_context,
     ingest_card,
@@ -235,6 +238,100 @@ def cmd_cost(args) -> int:
     return 0
 
 
+def cmd_reembed(args) -> int:
+    """Recompute every stored vector with the embedder that is configured now.
+
+    Vectors are only comparable to vectors from the same model, so a row embedded by the
+    ``hash`` stub is noise next to a row embedded by the real model: nearest-neighbour
+    search would answer "nothing is similar" and deduplication would look broken when it
+    is merely blind. Run this after switching ``EMBEDDINGS_PROVIDER`` or the model name.
+
+    Only the vectors change — statements, topics, cards and review history are untouched,
+    so this is safe to repeat.
+    """
+    ctx = _context(args.user)
+    provider = ctx.settings.embeddings_provider
+    print(f"embedder: {provider} ({ctx.settings.embeddings_model})")
+    if provider == "hash":
+        print("That is the test stub with no semantics; set EMBEDDINGS_PROVIDER=local.")
+        return 1
+
+    topics = ctx.topics.list(ctx.user_id)
+    done_topics = 0
+    for topic in topics:
+        vector = ctx.embed(f"{topic.title}. {topic.scope}")
+        if vector is None:
+            print("the embedder returned nothing — stopping before writing half a base")
+            return 1
+        ctx.topics.update(ctx.user_id, topic.id, {"embedding": vector})
+        done_topics += 1
+
+    done_facts = 0
+    for topic in topics:
+        for fact in ctx.facts.list_for_topic(ctx.user_id, topic.id):
+            vector = ctx.embed(fact.statement)
+            if vector is None:
+                print("the embedder returned nothing — stopping")
+                return 1
+            if ctx.facts.set_embedding(ctx.user_id, fact.id, vector):
+                done_facts += 1
+
+    print(f"re-embedded {done_topics} topics and {done_facts} facts")
+    print("\nSee where they land: uv run python -m pipeline neighbours")
+    return 0
+
+
+def cmd_neighbours(args) -> int:
+    """List the closest pairs of facts, and which decision branch each one falls in.
+
+    This is how the two thresholds are judged on real material rather than assumed: a
+    pair at 0.95 merges silently, a pair at 0.85 costs an LLM call, a pair at 0.75 becomes
+    two cards the owner will study twice. See docs/pipeline.md.
+    """
+    ctx = _context(args.user)
+    facts = []
+    for topic in ctx.topics.list(ctx.user_id):
+        for fact in ctx.facts.list_for_topic(ctx.user_id, topic.id):
+            facts.append(fact)
+    unique = {f.id: f for f in facts}
+    with_vectors = [f for f in unique.values() if f.embedding is not None]
+    print(f"{len(unique)} facts, {len(with_vectors)} with a vector "
+          f"({ctx.settings.embeddings_provider})\n")
+
+    pairs = []
+    for i, left in enumerate(with_vectors):
+        for right in with_vectors[i + 1:]:
+            score = cosine(left.embedding, right.embedding)
+            if score >= args.min:
+                pairs.append((score, left, right))
+    pairs.sort(key=lambda row: -row[0])
+
+    if not pairs:
+        print(f"no pair reaches {args.min:.2f}")
+        return 0
+
+    bands = {"same": 0, "grey": 0, "different": 0}
+    for score, left, right in pairs:
+        if score >= SIMILARITY_REUSE:
+            band = "same"
+        elif score >= SIMILARITY_GREY:
+            band = "grey"
+        else:
+            band = "different"
+        bands[band] += 1
+        if args.quiet:
+            continue
+        print(f"{score:.3f}  {band:<9} {left.statement}")
+        print(f"                 {right.statement}\n")
+
+    print(f"≥{SIMILARITY_REUSE:.2f} merged silently: {bands['same']}   "
+          f"{SIMILARITY_GREY:.2f}–{SIMILARITY_REUSE:.2f} asked the judge: {bands['grey']}   "
+          f"<{SIMILARITY_GREY:.2f} kept apart: {bands['different']}")
+    print("Pairs already in the base are pairs the live run decided to keep apart: a "
+          "high one here is a merge that did not happen.")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m pipeline", description=__doc__,
@@ -266,6 +363,17 @@ def main(argv: list[str] | None = None) -> int:
 
     six = sub.add_parser("cost", help="steps recorded, tokens and money")
     six.set_defaults(func=cmd_cost)
+
+    seven = sub.add_parser("reembed", help="recompute stored vectors with the "
+                                           "configured embedder")
+    seven.set_defaults(func=cmd_reembed)
+
+    eight = sub.add_parser("neighbours", help="closest fact pairs and their decision band")
+    eight.add_argument("--min", type=float, default=0.70,
+                       help="lowest similarity to print (default 0.70)")
+    eight.add_argument("-q", "--quiet", action="store_true",
+                       help="counts only, no pairs")
+    eight.set_defaults(func=cmd_neighbours)
 
     args = parser.parse_args(argv)
     return args.func(args)

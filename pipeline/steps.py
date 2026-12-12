@@ -56,7 +56,19 @@ from .schemas import (
 # Below this, two things are different and nothing is asked. Above
 # ``SIMILARITY_REUSE`` they are the same and nothing is asked either. The band between
 # is the only place the LLM judge earns its cost.
-SIMILARITY_GREY = 0.80
+#
+# Measured, not guessed (docs/REWORK.md § 11a): on the owner's own facts the weakest true
+# duplicate scored 0.68 and the strongest deliberately-distinct pair 0.85, so the two
+# populations overlap and no single threshold can split them. The floor is therefore set
+# below the weakest duplicate rather than above the noise: a missed call is a merge that
+# never happens, and the judge is the cheap tier — 35 facts cost about $0.001 to ask
+# about, against $0.45 to extract. Paying for a few certain answers beats guessing.
+SIMILARITY_GREY = 0.65
+
+# How many neighbours the judge may be shown, closest first, stopping at the first "yes".
+# One is not enough: two statements about the same mechanism can out-score the real
+# duplicate, and then a top-1 search asks about the wrong pair and keeps both.
+JUDGE_CANDIDATES = 3
 
 
 @dataclass
@@ -74,6 +86,9 @@ class Context:
     graph: GraphRepository
     jobs: JobRepository
     cards: CardRepository
+    # Which embedder and transport produced what is in the database: the CLI reports it,
+    # because a vector only means something next to vectors from the same model.
+    settings: object = None
 
     def embed(self, text: str) -> list[float] | None:
         """One vector, or ``None`` if embeddings are unavailable.
@@ -103,6 +118,7 @@ def build_context(settings, user_id: str, *, engine=None) -> Context:
         graph=GraphRepository(engine),
         jobs=JobRepository(engine),
         cards=CardRepository(engine),
+        settings=settings,
     )
 
 
@@ -259,10 +275,10 @@ def _reuse_or_judge(ctx: Context, planned, embedding, language: str,
         return exact
 
     if embedding is not None:
-        near = ctx.topics.find_similar(ctx.user_id, embedding, limit=1,
+        near = ctx.topics.find_similar(ctx.user_id, embedding,
+                                       limit=JUDGE_CANDIDATES,
                                        min_similarity=SIMILARITY_GREY)
-        if near:
-            candidate, score = near[0]
+        for candidate, score in near:
             if score >= SIMILARITY_REUSE:
                 return candidate
             verdict = ctx.llm.ask(
@@ -326,33 +342,69 @@ def extract_facts(ctx: Context, topic: Topic, passage: Passage) -> list[Fact]:
     answer = ctx.llm.ask("facts", FactList, prompts.facts(topic.title, heading),
                          source=passage.text)
 
+    drafts = [(d.statement.strip(), d.importance) for d in answer.facts
+              if d.statement.strip()]
+    vectors = {statement: ctx.embed(statement) for statement, _ in drafts}
+
+    # Ask every judge question this passage needs *before* writing anything. Under a
+    # transport that cannot answer inline (the handoff provider) the first unanswered
+    # question aborts the step, so asking them as we write would spend one round per
+    # statement — around a hundred for one card — and, worse, would persist the
+    # statements settled so far while the step reports itself as waiting: the next pass
+    # would see rows for this passage, return from its own guard, and the deferred
+    # statements would be lost. So: a read-only pass that collects the questions, then
+    # a writing pass in which every answer comes from cache and nothing can block.
+    #
+    # A statement can be a duplicate of one created earlier in this same passage, which
+    # the read-only pass cannot see, so the writing pass may still discover a question.
+    # That converges — each round settles the questions it asked — and the common case
+    # is one round, not thirty.
+    deferred: AnswerPending | None = None
+    for statement, _ in drafts:
+        try:
+            _known_duplicate(ctx, statement, vectors[statement])
+        except AnswerPending as pending:
+            deferred = deferred or pending
+    if deferred is not None:
+        raise deferred
+
     rows: list[Fact] = []
-    for draft in answer.facts:
-        statement = draft.statement.strip()
-        if not statement:
-            continue
-        rows.append(_dedupe_fact(ctx, topic, passage, statement, draft.importance))
+    for statement, importance in drafts:
+        rows.append(_dedupe_fact(ctx, topic, passage, statement, importance,
+                                 vectors[statement]))
     return rows
 
 
+def _known_duplicate(ctx: Context, statement: str,
+                     embedding: list[float] | None) -> Fact | None:
+    """Which stored fact this statement merely restates, or ``None``.
+
+    The embedder answers the clear cases by itself; the band between the thresholds goes
+    to the judge, closest candidate first, stopping at the first "yes". Read-only on
+    purpose: it is called twice per statement, once to collect the questions and once to
+    act on the answers.
+    """
+    if embedding is None:
+        return None
+    near = ctx.facts.find_similar(ctx.user_id, embedding,
+                                  limit=JUDGE_CANDIDATES,
+                                  min_similarity=SIMILARITY_GREY)
+    for candidate, score in near:
+        if score >= SIMILARITY_REUSE:
+            return candidate
+        if ctx.llm.ask("judge", SameThing,
+                       prompts.judge_same_fact(statement, candidate.statement)).same:
+            return candidate
+    return None
+
+
 def _dedupe_fact(ctx: Context, topic: Topic, passage: Passage, statement: str,
-                 importance: str) -> Fact:
+                 importance: str, embedding: list[float] | None) -> Fact:
     """The same statement twice is one fact in two topics — that is the overlap signal."""
-    embedding = ctx.embed(statement)
-    if embedding is not None:
-        near = ctx.facts.find_similar(ctx.user_id, embedding, limit=1,
-                                      min_similarity=SIMILARITY_GREY)
-        if near:
-            candidate, score = near[0]
-            same = score >= SIMILARITY_REUSE
-            if not same:
-                same = ctx.llm.ask(
-                    "judge", SameThing,
-                    prompts.judge_same_fact(statement, candidate.statement),
-                ).same
-            if same:
-                ctx.facts.attach_topics(candidate.id, [topic.id])
-                return candidate
+    known = _known_duplicate(ctx, statement, embedding)
+    if known is not None:
+        ctx.facts.attach_topics(known.id, [topic.id])
+        return known
 
     return ctx.facts.create(
         ctx.user_id, statement=statement, topic_ids=[topic.id],

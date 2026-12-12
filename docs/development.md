@@ -11,6 +11,17 @@ createdb srl                  # any empty PostgreSQL database
 uv run alembic upgrade head   # build the schema (the app creates nothing itself)
 ```
 
+> **Both extras need torch, which means a native interpreter.** On an Apple-Silicon Mac an
+> x86_64 Python (one from `/usr/local` Homebrew) resolves to a torch with no wheel for it
+> and `uv sync --extra …` fails on the platform, not on the package. Check with
+> `.venv/bin/python -c "import platform; print(platform.machine())"`; if it says `x86_64`,
+> rebuild the environment on an arm64 3.12:
+>
+> ```bash
+> uv python install 3.12 && rm -rf .venv
+> uv venv --python cpython-3.12-macos-aarch64 && uv sync --extra embeddings
+> ```
+
 Minimum `.env` to boot:
 
 ```

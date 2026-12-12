@@ -7,6 +7,10 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
+# The default embedding model lives next to the code that loads it; a model swap means a
+# re-embed, so the two must never drift apart. ``ai`` imports nothing from ``gitbook``.
+from ai.embedder import LOCAL_MODEL as LOCAL_EMBEDDING_MODEL
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 
@@ -201,7 +205,7 @@ class Settings:
             llm_handoff_dir=os.environ.get("LLM_HANDOFF_DIR", "var/llm").strip(),
             embeddings_provider=os.environ.get("EMBEDDINGS_PROVIDER", "local").strip(),
             embeddings_model=os.environ.get(
-                "EMBEDDINGS_MODEL", "intfloat/multilingual-e5-small").strip(),
+                "EMBEDDINGS_MODEL", LOCAL_EMBEDDING_MODEL).strip(),
         )
 
 

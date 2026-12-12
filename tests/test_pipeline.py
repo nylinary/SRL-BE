@@ -184,29 +184,40 @@ class AngleEmbedder:
     at 1.0 and everything else is far apart, which exercises only the easy half of
     deduplication. Here cosine similarity is exactly cos(a−b), so a pair can be placed
     inside the grey band where the LLM judge is supposed to be asked.
+
+    Scenarios share one database and one owner, so every fact an earlier scenario left
+    behind is a neighbour of this one's. Two scenarios using the same angle would collide
+    at similarity 1.0 and merge silently; ``plane`` gives a scenario its own pair of
+    dimensions, orthogonal to the others, so its angles mean only what it says they mean.
     """
 
-    def __init__(self, angles: dict[str, float]) -> None:
+    PLANES = 4
+
+    def __init__(self, angles: dict[str, float], plane: int = 0) -> None:
+        assert 0 <= plane < self.PLANES
         self.angles = angles
+        self.axes = (2 * plane, 2 * plane + 1)
 
     def embed(self, texts: list[str]) -> list[list[float]]:
         import hashlib
         import math
 
+        reserved = 2 * self.PLANES
         out = []
         for text in texts:
+            vector = [0.0] * 384
             if text in self.angles:
                 a = math.radians(self.angles[text])
-                out.append([math.cos(a), math.sin(a)] + [0.0] * 382)
+                vector[self.axes[0]] = math.cos(a)
+                vector[self.axes[1]] = math.sin(a)
+                out.append(vector)
                 continue
-            # Anything not named gets its own dimension: orthogonal to the plane above
-            # and to the other unnamed texts, so similarity is 0 and the pair under
-            # test is the only one in the grey band. Hashed with sha256, not hash(),
-            # which is salted per process and would make this test flaky.
+            # Anything not named gets its own dimension: orthogonal to every plane and to
+            # the other unnamed texts, so similarity is 0 and the pair under test is the
+            # only one in the grey band. Hashed with sha256, not hash(), which is salted
+            # per process and would make this test flaky.
             digest = hashlib.sha256(text.encode("utf-8")).digest()
-            slot = 2 + int.from_bytes(digest[:4], "big") % 382
-            vector = [0.0] * 384
-            vector[slot] = 1.0
+            vector[reserved + int.from_bytes(digest[:4], "big") % (384 - reserved)] = 1.0
             out.append(vector)
         return out
 
@@ -368,6 +379,55 @@ coroutines = next(t for t in ctx.topics.list(USER) if t.title == "Корутин
 check("a 'different' verdict keeps both facts",
       len(ctx.facts.list_for_topic(USER, coroutines.id)) == 2,
       str([f.statement for f in ctx.facts.list_for_topic(USER, coroutines.id)]))
+
+print("every judge question of a passage is asked in one round")
+# Found by the stage-2a measurement: with a real embedder the judge is reached often, and
+# asking as we write would spend one round per statement — and persist the statements
+# settled so far while reporting the step as waiting, so the next pass would see rows for
+# the passage, return from its own guard, and silently drop the rest.
+#
+# Three anchors 90° apart, then three variants each 30° from one anchor and orthogonal to
+# the others: every variant has exactly one grey-band neighbour, so a correct run asks
+# three questions and writes nothing until all three are answered.
+ANCHORS = ["Декоратор принимает функцию", "Обёртка вызывает оригинал",
+           "Декоратор возвращает обёртку"]
+VARIANTS = ["Декоратор получает функцию", "Обёртка зовёт исходную функцию",
+            "Декоратор отдаёт обёртку"]
+ANGLES = dict(zip(ANCHORS, (0.0, 90.0, 180.0)))
+ANGLES.update(zip(VARIANTS, (30.0, 120.0, 210.0)))
+ONE_TOPIC = {"language": "ru",
+             "topics": [{"title": "Обёртки", "scope": "Обёртки и декораторы.",
+                         "expected_facts": 3, "parent": None}],
+             "dropped": ""}
+FACT_QUEUES = [
+    {"facts": [{"statement": t, "importance": "core"} for t in ANCHORS]},
+    {"facts": [{"statement": t, "importance": "core"} for t in VARIANTS]},
+]
+
+held = StubProvider(withhold={"judge"}, overrides={"plan": ONE_TOPIC},
+                    queues={"facts": [dict(q) for q in FACT_QUEUES]})
+ctx = make_context(held, AngleEmbedder(ANGLES, plane=1))
+round_source = ingest_text(ctx, "Обёртки", MATERIAL)
+run = run_source(ctx, round_source)
+wrappers = next(t for t in ctx.topics.list(USER) if t.title == "Обёртки")
+
+check("all three questions were asked in the same round",
+      held.calls.count("judge") == 3, str(held.calls))
+check("and the step is waiting, not finished", bool(run.pending), str(run.pending))
+check("nothing from the second passage was written",
+      len(ctx.facts.list_for_topic(USER, wrappers.id)) == 3,
+      str([f.statement for f in ctx.facts.list_for_topic(USER, wrappers.id)]))
+
+answered = StubProvider(overrides={"plan": ONE_TOPIC,
+                                   "judge": {"same": False, "reason": "иное"}},
+                        queues={"facts": [dict(FACT_QUEUES[1])]})
+ctx = make_context(answered, AngleEmbedder(ANGLES, plane=1))
+run_source(ctx, round_source)
+check("once answered, the deferred statements land",
+      len(ctx.facts.list_for_topic(USER, wrappers.id)) == 6,
+      str(len(ctx.facts.list_for_topic(USER, wrappers.id))))
+check("and the first passage was not re-read",
+      answered.calls.count("facts") == 1, str(answered.calls))
 
 print("the critic archives what it cannot fix")
 unfixable = StubProvider(

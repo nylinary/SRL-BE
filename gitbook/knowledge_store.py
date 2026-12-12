@@ -328,6 +328,23 @@ class FactRepository:
         return self.create(user_id, statement=statement, topic_ids=topic_ids,
                            embedding=embedding, **kwargs), True
 
+    def set_embedding(self, user_id: str, fact_id: str, embedding: list[float]) -> bool:
+        """Replace a fact's vector, leaving everything else alone.
+
+        A stored vector is only comparable to vectors from the *same* model, so changing
+        the embedder means re-embedding every row (``python -m pipeline reembed``) before
+        any similarity answer means anything. Nothing else moves: the statement, its
+        topics and its cards' review history stay as they are.
+        """
+        with Session(self.engine) as session:
+            row = session.get(Fact, fact_id)
+            if row is None or row.user_id != user_id:
+                return False
+            row.embedding = embedding
+            session.add(row)
+            session.commit()
+            return True
+
     def attach_topics(self, fact_id: str, topic_ids: list[str]) -> int:
         """Add memberships, ignoring the ones already there. Returns rows added.
 

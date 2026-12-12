@@ -142,14 +142,22 @@ and swappable via `EMBEDDINGS_PROVIDER`:
 
 | Provider | What it is | Cost |
 |---|---|---|
-| `local` (default) | `intfloat/multilingual-e5-small` on CPU, 384 dimensions. Multilingual on purpose: a Russian query must find an English topic. Needs `uv sync --extra embeddings`. | free, ~300 MB RAM |
+| `local` (default) | `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` on CPU, 384 dimensions. Multilingual on purpose: a Russian statement must match an English one. Needs `uv sync --extra embeddings`. | free, ~250 MB RAM |
 | `hash` | deterministic nonsense vectors, **tests only** — no semantics | free |
 
-Whether the local model's memory footprint is acceptable in the service is open question
-В3 in [REWORK.md](REWORK.md#9-открытые-вопросы), to be settled by measurement in stage 2.
+**The model must be paraphrase-trained, not retrieval-trained.** The first choice here was
+`intfloat/multilingual-e5-small`, and measuring it on the owner's own facts (REWORK.md
+§ 11a) showed it gives no usable signal for this job at all: duplicates averaged 0.947 and
+*deliberately distinct* facts 0.948, so 28 of 35 facts would have been silently merged into
+a neighbour. A retrieval model is trained to pull every passage about a subject towards a
+query; telling two statements about one subject apart is a different task. Before changing
+this setting, re-run the separability check — a model that cannot separate the two
+populations turns deduplication into silent data loss.
 
-> **The dimension is part of the schema.** The `vector(384)` columns mean that changing
-> the model requires a migration *and* re-embedding everything.
+> **The dimension is part of the schema.** The `vector(384)` columns mean that a model of
+> another size requires a migration, and *any* model change requires re-embedding
+> everything: `python -m pipeline reembed`. Vectors from two models are not comparable, so
+> a half-re-embedded base answers "nothing is similar" to every question.
 
 ## Tests
 

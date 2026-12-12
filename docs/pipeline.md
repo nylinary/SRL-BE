@@ -12,6 +12,8 @@ uv run python -m pipeline run <source-id>         # steps 2–8; safe to repeat
 uv run python -m pipeline pending                 # unanswered handoff requests
 uv run python -m pipeline show <source-id> [-v]   # what the run produced
 uv run python -m pipeline cost                    # steps, tokens, projected money
+uv run python -m pipeline reembed                 # recompute vectors after a model change
+uv run python -m pipeline neighbours [--min 0.7]  # closest fact pairs and their band
 ```
 
 The owner comes from `--user` or `PIPELINE_USER_ID`; the pipeline writes per-user rows and
@@ -56,17 +58,36 @@ cosine distance and the LLM judge is asked only about the band between the thres
 
 ```
 similarity ≥ 0.92  →  the same thing, reused          (SIMILARITY_REUSE)
-0.80 … 0.92        →  ask the judge                   (SIMILARITY_GREY)
-< 0.80             →  different, nothing asked
+0.65 … 0.92        →  ask the judge, closest first    (SIMILARITY_GREY)
+< 0.65             →  different, nothing asked
 ```
 
+The judge sees up to `JUDGE_CANDIDATES` (3) neighbours, closest first, and stops at the
+first "yes": one is not enough, because two statements about the same mechanism can
+out-score the real duplicate and a top-1 search would then ask about the wrong pair.
+
 A reused fact *gains* the new topic rather than being copied, and that shared membership
-is the overlap signal the topic graph is later built from. Thresholds are a measurement,
-not a conviction — see the stage-2 verdict in [REWORK.md](REWORK.md).
+is the overlap signal the topic graph is later built from.
+
+**The floor is low on purpose.** Measured on the owner's own facts (REWORK.md § 11a) the
+two populations overlap — the weakest true duplicate scored 0.68 and the strongest
+deliberately-distinct pair 0.85 — so no threshold splits them and the only question is
+which way to err. The judge is the cheap tier: asking about all 35 facts of a card costs
+about $0.001, against $0.45 to extract them. So the floor sits *below* the weakest
+duplicate and the judge decides, rather than a threshold deciding silently.
+
+All of a passage's judge questions are asked in one round, before anything is written.
+Asking as we write would spend one round per statement under the handoff provider, and
+would persist the statements settled so far while reporting the step as waiting — the next
+pass would then see rows for the passage, return from its own guard, and drop the rest.
 
 > **With `EMBEDDINGS_PROVIDER=hash` only exact duplicates merge.** The hash embedder has
 > no semantics, so the judge is never reached and near-duplicates survive. Fine for tests,
 > useless for a real measurement: install the real one with `uv sync --extra embeddings`.
+
+> **After changing the model, re-embed:** `python -m pipeline reembed`. Then
+> `python -m pipeline neighbours` prints the closest pairs with the band each falls in,
+> which is how the thresholds are judged on real material instead of being assumed.
 
 ## Running it on the handoff provider
 
