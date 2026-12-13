@@ -41,13 +41,22 @@ def credited_seconds(times: list[float]) -> list[float]:
 
 
 def activity(reviews: list[tuple[str, float]], first_seen: dict[str, float], *,
-             now: float, tz_offset_minutes: int = 0, period: str = "week") -> dict:
+             now: float, tz_offset_minutes: int = 0, period: str = "week",
+             offset: int = 0) -> dict:
     """``reviews`` = ``(card_id, reviewed_at)`` of direct grades; ``first_seen`` = each
-    card's first grade ever (what makes a card "new" on that day)."""
+    card's first grade ever (what makes a card "new" on that day). ``offset`` steps the
+    period back (1 = the week, 30 days or 12 months before); the streak and the
+    calendar always end today."""
     if period not in PERIODS:
         raise ValueError(f"period must be one of {', '.join(PERIODS)}")
+    if offset < 0:
+        raise ValueError("offset must be >= 0")
     shift = timedelta(minutes=tz_offset_minutes)
     today = _local(now, shift).date()
+    if period == "year":
+        end = today.replace(year=today.year - offset, day=1) if offset else today
+    else:
+        end = today - timedelta(days=(7 if period == "week" else 30) * offset)
     reviews = sorted(reviews, key=lambda r: r[1])
     credit = credited_seconds([ts for _, ts in reviews])
 
@@ -61,7 +70,7 @@ def activity(reviews: list[tuple[str, float]], first_seen: dict[str, float], *,
 
     if period == "year":
         months = []
-        y, m = today.year, today.month
+        y, m = end.year, end.month
         for _ in range(12):
             months.append((y, m))
             y, m = (y, m - 1) if m > 1 else (y - 1, 12)
@@ -76,14 +85,18 @@ def activity(reviews: list[tuple[str, float]], first_seen: dict[str, float], *,
         first_day = datetime(months[0][0], months[0][1], 1).date()
     else:
         span = 7 if period == "week" else 30
-        days = [today - timedelta(days=i) for i in range(span - 1, -1, -1)]
+        days = [end - timedelta(days=i) for i in range(span - 1, -1, -1)]
         buckets = [{
             "start": d.isoformat(), "reviews": per_day_reviews.get(d, 0),
             "minutes": round(per_day_seconds.get(d, 0.0) / 60, 1), "new": per_day_new.get(d, 0),
         } for d in days]
         first_day = days[0]
 
-    in_period = [d for d in per_day_reviews if first_day <= d <= today]
+    last_day = days[-1] if period != "year" else end
+    if period == "year" and offset:   # the year ends with its last month's last day
+        nxt = datetime(end.year + (end.month == 12), end.month % 12 + 1, 1).date()
+        last_day = nxt - timedelta(days=1)
+    in_period = [d for d in per_day_reviews if first_day <= d <= last_day]
     streak, day = 0, today
     if per_day_reviews.get(day, 0) == 0:
         day -= timedelta(days=1)          # today not studied yet does not break a streak
@@ -97,7 +110,8 @@ def activity(reviews: list[tuple[str, float]], first_seen: dict[str, float], *,
     return {
         "period": period,
         "from": first_day.isoformat(),
-        "to": today.isoformat(),
+        "to": last_day.isoformat(),
+        "offset": offset,
         "buckets": buckets,
         "totals": {
             "reviews": sum(b["reviews"] for b in buckets),

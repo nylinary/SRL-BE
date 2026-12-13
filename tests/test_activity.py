@@ -61,6 +61,17 @@ y = activity(rows, first, now=NOW, period="year")
 check("twelve months ending this one", len(y["buckets"]) == 12 and y["buckets"][-1]["start"] == "2026-12-01")
 check("per month", y["buckets"][-1]["reviews"] == 4 and y["buckets"][-2]["reviews"] == 1)
 
+print("a period back")
+pw = activity(rows, first, now=NOW, period="week", offset=1)
+check("the week before", pw["from"] == "2026-11-30" and pw["to"] == "2026-12-06" and pw["offset"] == 1, f"{pw['from']}..{pw['to']}")
+check("nothing that week", pw["totals"]["reviews"] == 0)
+check("streak and calendar still end today", pw["streak"] == 3 and pw["calendar"][-1]["date"] == "2026-12-13")
+pm = activity(rows, first, now=NOW, period="month", offset=1)
+check("thirty days before", pm["to"] == "2026-11-13" and pm["totals"]["reviews"] == 1, f"{pm['to']} {pm['totals']}")
+py = activity(rows, first, now=NOW, period="year", offset=1)
+check("the twelve months before", py["buckets"][-1]["start"] == "2025-12-01" and py["to"] == "2025-12-31"
+      and py["totals"]["reviews"] == 0, f"{py['from']}..{py['to']}")
+
 print("streak with nothing today")
 s = activity([("a", ts("2026-12-12T10:00:00"))], {}, now=NOW, period="week")
 check("yesterday still counts", s["streak"] == 1)

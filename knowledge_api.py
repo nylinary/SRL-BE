@@ -471,18 +471,22 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
     # ---------------------------------------------------------------- activity
 
     @router.get("/api/activity")
-    def get_activity(period: str = "week", tz_offset_minutes: int = 0,
+    def get_activity(period: str = "week", tz_offset_minutes: int = 0, offset: int = 0,
                      user: User = Depends(get_current_user)):
         """The profile screen: answers, estimated minutes and new cards per day (week,
         month) or month (year), a twelve-week calendar, the streak — plus the period's
-        focus topic and the started topic remembered worst. See ``gitbook/activity.py``.
+        focus topic and the started topic remembered worst. ``offset`` = how many periods
+        back (the profile's ‹ › arrows). See ``gitbook/activity.py``.
         """
         if period not in PERIODS:
             raise HTTPException(status_code=400, detail=f"period: {', '.join(PERIODS)}")
         if not -14 * 60 <= tz_offset_minutes <= 14 * 60:
             raise HTTPException(status_code=400, detail="tz_offset_minutes out of range")
+        if not 0 <= offset <= 520:
+            raise HTTPException(status_code=400, detail="offset out of range")
         now = time.time()
-        since = now - 400 * 86400
+        step = {"week": 7, "month": 30, "year": 366}[period]
+        since = now - (400 + offset * step) * 86400
         with Session(engine) as session:
             rows = session.exec(select(Review.question_id, Review.reviewed_at).where(
                 Review.user_id == user.id, Review.source == "direct",
@@ -494,13 +498,16 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
                 Card.user_id == user.id, Card.topic_id.isnot(None))).all())
         out = activity([(q, float(ts)) for q, ts in rows],
                        {q: float(ts) for q, ts in first.items() if ts and ts >= since},
-                       now=now, tz_offset_minutes=tz_offset_minutes, period=period)
+                       now=now, tz_offset_minutes=tz_offset_minutes, period=period,
+                       offset=offset)
 
-        start = datetime.fromisoformat(out["from"]).replace(tzinfo=timezone.utc).timestamp() \
-            - tz_offset_minutes * 60
+        def local_midnight(day: str) -> float:
+            return datetime.fromisoformat(day).replace(tzinfo=timezone.utc).timestamp() \
+                - tz_offset_minutes * 60
+        start, stop = local_midnight(out["from"]), local_midnight(out["to"]) + 86400
         per_topic: dict[str, int] = {}
         for q, ts in rows:
-            if ts >= start and homes.get(q):
+            if start <= ts < stop and homes.get(q):
                 per_topic[homes[q]] = per_topic.get(homes[q], 0) + 1
         titles = {t.id: t.title for t in topics.list(user.id)}
         progress = graph_view.progress(user.id)
