@@ -427,6 +427,12 @@ check("the study screen names both topics of a bridge",
       and {t["id"] for t in nxt["card"]["bridge"]["topics"]} == {async_t.id, universal.id},
       str(nxt)[:300])
 
+act = http.get("/api/activity", params={"period": "month", "tz_offset_minutes": 420})
+check("GET /api/activity: thirty days, calendar, focus", act.status_code == 200
+      and len(act.json()["buckets"]) == 30 and len(act.json()["calendar"]) == 84
+      and "weakest_topic" in act.json(), act.text[:200])
+check("…an unknown period → 400", http.get("/api/activity", params={"period": "x"}).status_code == 400)
+
 print()
 if failures:
     print(f"{len(failures)} FAILED:")

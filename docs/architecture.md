@@ -49,12 +49,13 @@ backend/
 │   ├── study.py           # the atom picker: due, daily new limit, siblings, order
 │   ├── synthesis.py       # synthesis cards: unlock, checklist grading, probes, toc
 │   ├── graph.py           # edge weight, bridge unlocks, topic progress roll-up
+│   ├── activity.py        # profile activity: buckets, estimated minutes, streak
 │   ├── optimizer.py       # OptimizerService: per-user weight training
 │   ├── render.py          # GitBook markdown → HTML (used only by /asset-era content)
 │   └── source.py          # GitLab asset proxy (backs /asset)
 └── tests/                 # test_ai, test_auth, test_content, test_knowledge,
                         # test_parser, test_pipeline, test_reading, test_store,
-                        # test_study, test_synthesis
+                        # test_study, test_synthesis, test_graph, test_activity
 ```
 
 > The `gitbook/` package keeps its name for git history; it is the application core, not

@@ -40,6 +40,7 @@ from sqlmodel import Session, select
 
 from auth.deps import get_current_user
 from content import doc_to_text, markdown_to_doc, render_doc
+from gitbook.activity import PERIODS, activity
 from gitbook.graph import GraphService, setting
 from gitbook.knowledge import CardPoint, Fact, FactTopic, Passage, Topic, TopicEdge
 from gitbook.knowledge_store import (
@@ -49,7 +50,7 @@ from gitbook.knowledge_store import (
     SourceRepository,
     TopicRepository,
 )
-from gitbook.models import Card, User
+from gitbook.models import Card, Review, User
 from gitbook.study import StudyPlanner
 from gitbook.synthesis import SynthesisError, SynthesisService
 
@@ -465,6 +466,53 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
                              "unlocked": c.unlocked_at is not None}
                             for c in bridge_rows if c.edge_id == e.id],
             })
+        return out
+
+    # ---------------------------------------------------------------- activity
+
+    @router.get("/api/activity")
+    def get_activity(period: str = "week", tz_offset_minutes: int = 0,
+                     user: User = Depends(get_current_user)):
+        """The profile screen: answers, estimated minutes and new cards per day (week,
+        month) or month (year), a twelve-week calendar, the streak — plus the period's
+        focus topic and the started topic remembered worst. See ``gitbook/activity.py``.
+        """
+        if period not in PERIODS:
+            raise HTTPException(status_code=400, detail=f"period: {', '.join(PERIODS)}")
+        if not -14 * 60 <= tz_offset_minutes <= 14 * 60:
+            raise HTTPException(status_code=400, detail="tz_offset_minutes out of range")
+        now = time.time()
+        since = now - 400 * 86400
+        with Session(engine) as session:
+            rows = session.exec(select(Review.question_id, Review.reviewed_at).where(
+                Review.user_id == user.id, Review.source == "direct",
+                Review.reviewed_at >= since)).all()
+            first = dict(session.exec(
+                select(Review.question_id, func.min(Review.reviewed_at))
+                .where(Review.user_id == user.id).group_by(Review.question_id)).all())
+            homes = dict(session.exec(select(Card.id, Card.topic_id).where(
+                Card.user_id == user.id, Card.topic_id.isnot(None))).all())
+        out = activity([(q, float(ts)) for q, ts in rows],
+                       {q: float(ts) for q, ts in first.items() if ts and ts >= since},
+                       now=now, tz_offset_minutes=tz_offset_minutes, period=period)
+
+        start = datetime.fromisoformat(out["from"]).replace(tzinfo=timezone.utc).timestamp() \
+            - tz_offset_minutes * 60
+        per_topic: dict[str, int] = {}
+        for q, ts in rows:
+            if ts >= start and homes.get(q):
+                per_topic[homes[q]] = per_topic.get(homes[q], 0) + 1
+        titles = {t.id: t.title for t in topics.list(user.id)}
+        progress = graph_view.progress(user.id)
+        focus = max(per_topic.items(), key=lambda kv: kv[1], default=None)
+        started = graph_view.started_topics(user.id)
+        weakest = min(((tid, p["progress"]) for tid, p in progress.items()
+                       if tid in started and p["progress"] is not None),
+                      key=lambda kv: kv[1], default=None)
+        out["focus_topic"] = None if focus is None else {
+            "id": focus[0], "title": titles.get(focus[0], ""), "reviews": focus[1]}
+        out["weakest_topic"] = None if weakest is None else {
+            "id": weakest[0], "title": titles.get(weakest[0], ""), "progress": weakest[1]}
         return out
 
     # ------------------------------------------------------------------- graph

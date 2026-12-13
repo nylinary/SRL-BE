@@ -50,6 +50,7 @@ uv run python tests/test_ai.py          # role→model map, embedder shape (no n
 uv run python tests/test_auth.py        # JWT + OAuth URL building (no DB)
 uv run python tests/test_content.py     # ProseMirror render / html_to_doc (no DB)
 uv run python tests/test_parser.py      # GitBook markdown parser (no DB)
+uv run python tests/test_activity.py    # profile activity: buckets, minutes, streak (no DB)
 
 # Need Postgres; each targets a *_test DB, else SKIPs:
 TEST_DATABASE_URL=postgresql://postgres@localhost:5432/qt_test \
@@ -65,7 +66,7 @@ TEST_DATABASE_URL=postgresql://postgres@localhost:5432/qt_test \
 TEST_DATABASE_URL=postgresql://postgres@localhost:5432/qt_test \
   uv run python tests/test_synthesis.py    # every branch of the synthesis checklist
 TEST_DATABASE_URL=postgresql://postgres@localhost:5432/qt_test \
-  uv run python tests/test_graph.py        # step 9 links, bridges, progress roll-up
+  uv run python tests/test_graph.py        # step 9 links, bridges, progress roll-up, /api/activity
 ```
 
 The seven Postgres suites drop and rebuild the whole `public` schema **from the
