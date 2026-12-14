@@ -27,9 +27,10 @@ Endpoints:
   `{FRONTEND_URL}/#/auth/callback?token=<jwt>` (or `?error=<kind>`).
 - `login?redirect=<url>` sends the token somewhere other than the web app, if
   `auth/tokens.py::allowed_token_redirect` allows the URL: the Chrome extension's
-  `https://*.chromiumapp.org/…`, the mobile app's `srl://…`, and Expo Go's `exp://…` only
-  where `MOBILE_DEV_REDIRECTS=1` (the dev environment: an `exp://` link points at a
-  developer's computer). The URL rides in the signed `state`, and the callback 302s to
+  `https://*.chromiumapp.org/…`, the mobile app's `srl://…`, and Expo Go's `exp://…` and
+  the app in a browser (Expo Web, `http://localhost:…` / `http://127.0.0.1:…`) only
+  where `MOBILE_DEV_REDIRECTS=1` (the dev environment: both point at a developer's
+  computer). The URL rides in the signed `state`, and the callback 302s to
   `<url>?token=<jwt>`. Google sees only `{PUBLIC_BACKEND_URL}/api/auth/google/callback`,
   so the app needs no OAuth client of its own.
 

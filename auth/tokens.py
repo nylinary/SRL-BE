@@ -76,7 +76,8 @@ def allowed_token_redirect(url: str | None, *, expo: bool = False) -> bool:
     Yes for a Chrome extension's own redirect URL (``https://*.chromiumapp.org``) and for
     the mobile app's scheme (``srl://``). Expo Go's ``exp://`` links point at a
     developer's computer, so they pass only with ``expo`` (``MOBILE_DEV_REDIRECTS``, set
-    in the dev environment). Anything else falls back to the web app.
+    in the dev environment); so does the app run in a browser on that computer (Expo Web,
+    ``http://localhost:…`` or ``http://127.0.0.1:…``). Anything else falls back to the web app.
     """
     if not url:
         return False
@@ -84,6 +85,8 @@ def allowed_token_redirect(url: str | None, *, expo: bool = False) -> bool:
     if parsed.scheme == "srl":
         return True
     if parsed.scheme == "exp":
+        return expo
+    if parsed.scheme == "http" and parsed.hostname in ("localhost", "127.0.0.1"):
         return expo
     return (parsed.scheme == "https" and bool(parsed.hostname)
             and parsed.hostname.endswith(".chromiumapp.org"))
