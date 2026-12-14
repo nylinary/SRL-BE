@@ -254,11 +254,13 @@ weight = 0.4 * jaccard(общие факты) + 0.3 * cos(embedding тем) + 0.
       запускает `alembic upgrade head` до uvicorn.
 - [x] pgvector — ревизия `03ad3972cb8c` (`CREATE EXTENSION IF NOT EXISTS vector`).
 - [x] Дамп прода снят и развёрнут **локально** как `srl_dev_copy`; на нём отрепетирован
-      путь живой базы (`stamp` → `upgrade`). Railway dev-Postgres пока пуст — см. Р15.
+      путь живой базы (`stamp` → `upgrade`). С 14.12 та же копия залита и в Railway
+      dev-Postgres (см. Р15).
 - [x] `Embedder` и `Llm` за интерфейсами (`ai/`), настройки и `docs/ai.md`.
 - [ ] **`ANTHROPIC_API_KEY`** — ключ вводит владелец (в чат не передаём): локально в
       `backend/.env`, в Railway — переменной сервиса `SRL-BE` в окружении dev.
-- [ ] Решить Р15: наливать ли Railway dev-Postgres копией прода (нужен TCP-прокси).
+- [x] Р15 решён 14.12: dev-Postgres налит копией `srl_dev_copy` через `railway ssh`
+      (дамп в base64 по stdin, md5 сверен), TCP-прокси не открывали.
 
 ### Этап 1 — схема знаний — **готово**
 - [x] Модели + ревизии: `sources`, `topics`, `topic_edges`, `passages`, `facts`,
@@ -350,9 +352,13 @@ weight = 0.4 * jaccard(общие факты) + 0.3 * cos(embedding тем) + 0.
 
 ## 9a. Заметки по инфраструктуре
 
-- Оба сервиса `SRL-BE` (dev и prod) деплоятся из ветки **`main`**, поэтому ветка
-  `rework` не деплоит ничего. Чтобы показать переработку в dev, надо будет переключить
-  источник dev-сервиса на `rework` (или мержить).
+- `SRL-BE` в **prod** деплоится из **`main`**, в **dev** — с 14.12 из **`rework`**
+  (разрешение владельца: «давай запушим пока что на Railway»), адрес
+  `https://srl-be-dev.up.railway.app`. Переменные dev: `PUBLIC_BACKEND_URL` и
+  `FRONTEND_URL`/`CORS_ORIGINS` — dev-домены (раньше были скопированы прод-адреса),
+  `DATABASE_URL=${{Postgres.DATABASE_URL}}` (раньше был литерал с чужим паролем),
+  `JOBS_WORKER=0` (ключа LLM в dev нет), `MOBILE_DEV_REDIRECTS=1`. `SRL-FE` в dev
+  по-прежнему со старой веткой `main`.
 - Папка `backend` привязана к Railway-проекту SRL, окружение **dev**, сервис `SRL-BE`
   (`railway status`). Привязка к prod снята сознательно, чтобы случайная команда не
   ушла в прод.
@@ -1061,6 +1067,7 @@ Chrome на копии базы (390×844, тёмная и светлая): пр
 
 | Дата | Что сделано | Коммиты |
 |---|---|---|
+| 2026-12-14 | **Переработка выложена в Railway dev** (разрешение владельца). Dev-Postgres налит копией `srl_dev_copy` (2 пользователя, 328 карточек, ревизия `01f594c0d545`, pgvector 0.8.7), `SRL-BE` в dev переключён на ветку `rework`, переменные исправлены (см. §инфраструктура). Проверено на `https://srl-be-dev.up.railway.app`: вход по паролю, темы (10), граф, активность, `study/next`. Мобильное приложение по умолчанию ходит туда, вход через Google в приложении сделан (FE `8fecf3f`). **Открыто:** Google отвечает `redirect_uri_mismatch` — владельцу надо добавить `https://srl-be-dev.up.railway.app/api/auth/google/callback` в OAuth-клиент в Google Cloud Console (GitHub — свой callback в настройках OAuth App). | FE `8fecf3f` |
 | 2026-12-14 | **Вход через Google для мобильного приложения (бэкенд).** `login?redirect=` теперь принимает, кроме расширения, схему приложения `srl://` и — только при `MOBILE_DEV_REDIRECTS=1` (dev-окружение) — ссылки Expo Go `exp://`, которые ведут на компьютер разработчика. Проверка вынесена в `auth/tokens.py::allowed_token_redirect`, тесты в `test_auth.py`. Отдельный OAuth-клиент приложению не нужен: Google видит тот же callback бэкенда. | BE `HEAD` |
 | 2026-12-13 | **Старые экраны перекрашены** (решение владельца): `/classic`, `/cards`, `/reading`, `/stats`, `/settings` в той же палитре, что новый интерфейс: фиолетовый `--primary`, жёлтый `--accent`, фон `#0b0b0d` (в светлой теме белый). Цвет темы браузера, манифест PWA, favicon, страница privacy и значок расширения тоже. Оранжевый остался только у оценок в статистике. | FE `93725ef` |
 | 2026-12-13 | **Мобильное: иконка и адрес сервера.** Иконка SRL (созвездие на фиолетовом, `mobile/scripts/icons.cjs`). Адрес API меняется в приложении тапом по строке сервера на экране входа, так что одна сборка ходит на Мак, dev или прод. `usesCleartextTraffic` для http в сборках. Свой APK (JDK 17 + Android SDK, `expo prebuild` + `gradlew assembleRelease`) подготовлен и отложен: владелец сначала пробует Expo Go (QR в треде). | FE `a745b60` |
