@@ -32,7 +32,7 @@ import re
 import time
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func
@@ -64,6 +64,10 @@ _LONE_P = re.compile(r"^<p>(.*)</p>$", re.DOTALL)
 class SourceIn(BaseModel):
     title: str = ""
     text: str
+
+
+class ExtractUrlIn(BaseModel):
+    url: str
 
 
 class FromCardIn(BaseModel):
@@ -214,6 +218,36 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
     @router.post("/api/sources", status_code=201)
     def create_source(body: SourceIn, user: User = Depends(get_current_user)):
         return source_out(ingest(user, kind="text", title=body.title, text=body.text))
+
+    @router.post("/api/extract")
+    async def extract_upload(file: UploadFile = File(...),
+                             user: User = Depends(get_current_user)):
+        """Text out of a file (PDF, TXT/MD, DOCX, image via OCR) for the add screen.
+
+        Stores nothing: the client puts the text into the box and creates the source
+        with ``POST /api/sources`` as for pasted text (docs/extraction.md)."""
+        from starlette.concurrency import run_in_threadpool
+
+        from extract import MAX_UPLOAD_BYTES, ExtractError, extract_file
+
+        data = await file.read(MAX_UPLOAD_BYTES + 1)
+        try:
+            result = await run_in_threadpool(
+                extract_file, file.filename or "", data, file.content_type or "")
+        except ExtractError as error:
+            status = 413 if len(data) > MAX_UPLOAD_BYTES else 400
+            raise HTTPException(status_code=status, detail=str(error)) from error
+        return result.out()
+
+    @router.post("/api/extract/url")
+    def extract_link(body: ExtractUrlIn, user: User = Depends(get_current_user)):
+        """Text of a Google Docs document opened to anyone with the link."""
+        from extract import ExtractError, extract_url
+
+        try:
+            return extract_url(body.url).out()
+        except ExtractError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
 
     @router.post("/api/sources/from-card", status_code=201)
     def source_from_card(body: FromCardIn, user: User = Depends(get_current_user)):

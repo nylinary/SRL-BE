@@ -27,6 +27,9 @@ dependencies = [
     "alembic>=1.14",
     "anthropic>=1,<2",
     "pgvector>=0.3",
+    "pillow>=10",
+    "pillow-heif>=0.18",
+    "pypdfium2>=4",
 ]
 
 [project.optional-dependencies]

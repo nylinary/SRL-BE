@@ -51,6 +51,15 @@ see [authentication.md](authentication.md#registering-the-oauth-apps).
 
 See [ai.md](ai.md).
 
+### Text from files (optional)
+
+| Var | Default | Purpose |
+|-----|---------|---------|
+| `OCR_PROVIDER` | `auto` | `tesseract`, `claude` or `auto` (Claude when `ANTHROPIC_API_KEY` is set). See [extraction.md](extraction.md). |
+| `OCR_LANGS` | `rus+eng` | Tesseract languages, limited to the installed packs. |
+| `OCR_MODEL` | `LLM_MODEL_CHEAP` or `claude-haiku-5-5` | Model for `OCR_PROVIDER=claude`. |
+| `RAILPACK_DEPLOY_APT_PACKAGES` | — | Set to `tesseract-ocr tesseract-ocr-rus tesseract-ocr-eng` so the Tesseract binary is in the image. Without it (and without Claude) image OCR answers "not available". |
+
 ### FSRS (optional)
 `FSRS_RETENTION` (0.9) · `FSRS_MAX_INTERVAL` (36500) · `FSRS_ENABLE_FUZZ` (true) ·
 `FSRS_PARAMETERS` (blank = library defaults). See [spaced-repetition.md](spaced-repetition.md).

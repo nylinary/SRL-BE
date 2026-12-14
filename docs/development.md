@@ -51,6 +51,7 @@ uv run python tests/test_auth.py        # JWT + OAuth URL building (no DB)
 uv run python tests/test_content.py     # ProseMirror render / html_to_doc (no DB)
 uv run python tests/test_parser.py      # GitBook markdown parser (no DB)
 uv run python tests/test_activity.py    # profile activity: buckets, minutes, streak (no DB)
+uv run python tests/test_extract.py     # uploads → text: TXT/MD, DOCX, PDF, images via OCR (no DB; OCR needs tesseract)
 
 # Need Postgres; each targets a *_test DB, else SKIPs:
 TEST_DATABASE_URL=postgresql://postgres@localhost:5432/qt_test \

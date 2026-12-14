@@ -69,6 +69,8 @@ scoped to the caller: another owner's id answers `404`.
 |--------|------|:---:|-------|
 | GET | `/api/sources` | 🔐 | Newest first → `{sources:[{id, kind, title, chars, created_at, run}]}`; `run` is the latest run or `null` |
 | POST | `/api/sources` | 🔐 | `{title?, text}` → `201` source. `400` empty · `413` over 200 000 characters |
+| POST | `/api/extract` | 🔐 | Multipart `file` (PDF, TXT/MD, DOCX, PNG/JPEG/WEBP/HEIC… image) → `{title, text, kind, ocr, chars}`. Stores nothing: the client creates the source from the text. `400` unreadable/unsupported · `413` over 20 MB. See [extraction.md](extraction.md) |
+| POST | `/api/extract/url` | 🔐 | `{url}` of a Google Docs document shared to anyone with the link → same shape, `kind='gdoc'`. `400` with a sharing hint otherwise |
 | POST | `/api/sources/from-card` | 🔐 | `{card_id}` → the card's answer as Markdown becomes material (`kind='legacy_card'`). `201`, or `200` with the existing source if that card was already ingested. `400` if the card has no answer |
 | POST | `/api/sources/from-reading` | 🔐 | `{item_id}` → a reading document/extract becomes material. `201` |
 | GET | `/api/sources/{id}` | 🔐 | The source with `text`, the stored `plan` (or `null`), `produced` (below) and all its `runs` |
