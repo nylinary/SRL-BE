@@ -41,7 +41,7 @@ from sqlmodel import Session, select
 from auth.deps import get_current_user
 from content import doc_to_text, markdown_to_doc, render_doc
 from gitbook.activity import PERIODS, activity
-from gitbook.graph import GraphService, setting
+from gitbook.graph import GraphService, descendants_map, setting
 from gitbook.knowledge import CardPoint, Fact, FactTopic, Passage, Topic, TopicEdge
 from gitbook.knowledge_store import (
     GraphRepository,
@@ -340,6 +340,10 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
                 .join(Fact, Fact.id == FactTopic.fact_id)
                 .where(Fact.user_id == user.id)
                 .group_by(FactTopic.topic_id, Fact.importance)).all()
+            fact_links = session.exec(
+                select(FactTopic.topic_id, FactTopic.fact_id)
+                .join(Fact, Fact.id == FactTopic.fact_id)
+                .where(Fact.user_id == user.id)).all()
             live = session.exec(
                 select(Card.id, Card.topic_id, Card.kind).where(
                     Card.user_id == user.id, Card.archived == False,  # noqa: E712
@@ -367,6 +371,21 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
             if schedule["state"] == 2:   # fsrs.State.Review: out of the learning steps
                 s["learned"] += 1
 
+        # The whole subtree's numbers, for a topic shown with its subtopics folded in
+        # (the mobile Topics carousel): distinct facts (a fact may sit in several
+        # subtopics) and the cards due across the topic and everything beneath it.
+        fact_ids: dict[str, set[str]] = {}
+        for topic_id, fact_id in fact_links:
+            fact_ids.setdefault(topic_id, set()).add(fact_id)
+        kids: dict[str, list[str]] = {}
+        for child, ups in parents.items():
+            for up in ups:
+                kids.setdefault(up, []).append(child)
+        below = descendants_map(kids, [t.id for t in rows])
+
+        def subtree(topic_id: str) -> list[str]:
+            return [topic_id, *(s for s in below.get(topic_id, ()) if s != topic_id)]
+
         return {"topics": [{
             "id": t.id,
             "title": t.title,
@@ -379,6 +398,8 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
             **stats.get(t.id, {"atoms": 0, "new": 0, "due": 0, "learned": 0}),
             "synthesis_card_id": synthesis.get(t.id),
             "progress": progress.get(t.id, {}).get("progress"),
+            "facts_total": len(set().union(*(fact_ids.get(x, set()) for x in subtree(t.id)))),
+            "due_total": sum(stats.get(x, {}).get("due", 0) for x in subtree(t.id)),
         } for t in rows]}
 
     @router.get("/api/topics/{topic_id}")

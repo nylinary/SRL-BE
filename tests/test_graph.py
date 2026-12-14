@@ -420,6 +420,11 @@ check("topic page: related topics with weight and bridges",
 check("topic page: progress", page["progress"]["facts"] >= 1)
 check("topic list: progress",
       any(t["progress"] is not None for t in http.get("/api/topics").json()["topics"]))
+listed = {t["id"]: t for t in http.get("/api/topics").json()["topics"]}
+check("a parent's facts_total counts its subtopics' facts too",
+      listed[parent.id]["facts"] == 1 and listed[parent.id]["facts_total"] == 4
+      and listed[async_t.id]["facts_total"] == listed[async_t.id]["facts"] == 3,
+      str({k: (v["facts"], v["facts_total"]) for k, v in listed.items()}))
 
 nxt = http.post("/api/study/next", json={"topic_id": universal.id}).json()
 check("the study screen names both topics of a bridge",
