@@ -14,7 +14,6 @@ import secrets
 import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
-from urllib.parse import urlparse
 
 from fastapi import Depends, FastAPI, File, HTTPException, Query, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -24,7 +23,7 @@ from pydantic import BaseModel, Field
 from auth import oauth
 from auth.deps import bind_users, get_current_user, require_admin
 from auth.oauth import OAuthError
-from auth.tokens import AuthError, issue_session, issue_state, read_state
+from auth.tokens import AuthError, allowed_token_redirect, issue_session, issue_state, read_state
 from auth.users import BadCredentials, EmailTaken, UserRepository
 from content import CardRepository, doc_to_text, html_to_doc, render_doc
 from gitbook import MarkdownSource, SourceError, get_settings
@@ -316,11 +315,8 @@ def auth_login_password(body: LoginRequest):
 
 
 def _valid_ext_redirect(url: str | None) -> bool:
-    """Only allow bouncing the token to a Chrome extension's own redirect URL."""
-    if not url:
-        return False
-    parsed = urlparse(url)
-    return parsed.scheme == "https" and bool(parsed.hostname) and parsed.hostname.endswith(".chromiumapp.org")
+    """Where the OAuth callback may bounce the token instead of the web app."""
+    return allowed_token_redirect(url, expo=settings.mobile_dev_redirects)
 
 
 def _append(base: str, key: str, value: str) -> str:
@@ -332,8 +328,8 @@ def _append(base: str, key: str, value: str) -> str:
 def auth_login(provider: str, redirect: str | None = None):
     if provider not in oauth.available_providers():
         raise HTTPException(status_code=404, detail="Provider not available")
-    # `redirect` lets the browser extension receive the token at its chromiumapp.org URL
-    # instead of the web app. It's carried (signed) in the state and validated on return.
+    # `redirect` lets the browser extension (its chromiumapp.org URL) or the mobile app
+    # (srl://, exp:// in dev) receive the token instead of the web app. It's carried (signed) in the state and validated on return.
     dest = redirect if _valid_ext_redirect(redirect) else None
     state = issue_state(provider, secrets.token_urlsafe(16), dest)
     try:

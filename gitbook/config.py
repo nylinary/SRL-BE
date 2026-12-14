@@ -136,6 +136,7 @@ class Settings:
     embeddings_model: str
     # --- the jobs worker (stage 3): runs the pipeline in the background ---
     jobs_worker: bool              # start the worker thread inside the web process
+    mobile_dev_redirects: bool     # OAuth may bounce the token to Expo Go's exp:// (dev only)
     job_poll_seconds: float        # idle sleep between looks at the queue
     job_stale_seconds: int         # a 'running' run older than this was orphaned by a crash
     # --- study discipline (docs/REWORK.md § 6.4, docs/spaced-repetition.md) ---
@@ -229,6 +230,7 @@ class Settings:
             embeddings_model=os.environ.get(
                 "EMBEDDINGS_MODEL", LOCAL_EMBEDDING_MODEL).strip(),
             jobs_worker=_env_bool("JOBS_WORKER", True),
+            mobile_dev_redirects=_env_bool("MOBILE_DEV_REDIRECTS", False),
             job_poll_seconds=float(os.environ.get("JOB_POLL_SECONDS", "2")),
             job_stale_seconds=int(os.environ.get("JOB_STALE_SECONDS", "900")),
             daily_new_atoms=int(os.environ.get("DAILY_NEW_ATOMS", "20")),

@@ -45,6 +45,7 @@ see [authentication.md](authentication.md#registering-the-oauth-apps).
 | `EMBEDDINGS_PROVIDER` | `local` | `local` (sentence-transformers on CPU) or `hash` (tests). |
 | `EMBEDDINGS_MODEL` | `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` | 384-dimensional; the dimension is part of the schema. |
 | `JOBS_WORKER` | `true` | Run the pipeline's jobs worker as a thread in the web process. Set `0` when it runs on its own (`python -m pipeline worker`). |
+| `MOBILE_DEV_REDIRECTS` | `false` | Let social login hand the token to Expo Go (`exp://`). Dev environment only; see [authentication.md](authentication.md). |
 | `JOB_POLL_SECONDS` | `2` | Idle sleep between looks at the queue. |
 | `JOB_STALE_SECONDS` | `900` | A run still `running` after this was orphaned by a crash and is claimed again. |
 

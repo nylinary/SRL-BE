@@ -7,6 +7,7 @@ so a login started in one tab can't be completed by a forged callback.
 from __future__ import annotations
 
 import time
+from urllib.parse import urlparse
 
 import jwt
 
@@ -67,3 +68,22 @@ def read_state(token: str) -> dict:
     if payload.get("typ") != "state":
         raise AuthError("Not a state token.")
     return payload
+
+
+def allowed_token_redirect(url: str | None, *, expo: bool = False) -> bool:
+    """May the OAuth callback hand the session token to ``url`` instead of the web app?
+
+    Yes for a Chrome extension's own redirect URL (``https://*.chromiumapp.org``) and for
+    the mobile app's scheme (``srl://``). Expo Go's ``exp://`` links point at a
+    developer's computer, so they pass only with ``expo`` (``MOBILE_DEV_REDIRECTS``, set
+    in the dev environment). Anything else falls back to the web app.
+    """
+    if not url:
+        return False
+    parsed = urlparse(url)
+    if parsed.scheme == "srl":
+        return True
+    if parsed.scheme == "exp":
+        return expo
+    return (parsed.scheme == "https" and bool(parsed.hostname)
+            and parsed.hostname.endswith(".chromiumapp.org"))

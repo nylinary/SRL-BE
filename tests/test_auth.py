@@ -30,7 +30,14 @@ from gitbook.config import get_settings  # noqa: E402
 get_settings.cache_clear()
 
 from auth import oauth  # noqa: E402
-from auth.tokens import AuthError, issue_session, issue_state, read_session, read_state  # noqa: E402
+from auth.tokens import (  # noqa: E402
+    AuthError,
+    allowed_token_redirect,
+    issue_session,
+    issue_state,
+    read_session,
+    read_state,
+)
 
 failures: list[str] = []
 
@@ -92,6 +99,15 @@ check("gmail aliases compare equal",
       canonical_email("e.didar2001@gmail.com") == canonical_email("e.didar.2001@gmail.com"))
 check("non-gmail dots kept", canonical_email("a.b@outlook.com") == "a.b@outlook.com")
 check("non-gmail +tag still dropped", canonical_email("a.b+x@outlook.com") == "a.b@outlook.com")
+
+print("token redirects (extension, mobile app, Expo Go)")
+check("extension URL allowed", allowed_token_redirect("https://abc.chromiumapp.org/cb"))
+check("mobile app scheme allowed", allowed_token_redirect("srl://auth"))
+check("Expo Go refused by default", not allowed_token_redirect("exp://10.0.0.2:8081/--/auth"))
+check("Expo Go allowed in dev", allowed_token_redirect("exp://10.0.0.2:8081/--/auth", expo=True))
+check("other https refused", not allowed_token_redirect("https://evil.example.com/cb"))
+check("lookalike host refused", not allowed_token_redirect("https://chromiumapp.org.evil.com/"))
+check("empty refused", not allowed_token_redirect(None))
 
 print()
 if failures:
