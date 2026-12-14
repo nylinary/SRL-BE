@@ -87,6 +87,12 @@ schema on import.
 - **Add an OAuth provider** → extend `auth/oauth.py` (`SUPPORTED`, `authorize_url`, an
   `_exchange` branch) and `OAUTH_PROVIDERS` in `gitbook/config.py`; update
   [authentication.md](authentication.md).
+- **Give an account demo topics without the LLM** → `python scripts/seed_topics.py <email>
+  scripts/demo_topics.json` with `DATABASE_URL` set. Topics, a passage, a fact per card and
+  atomic cards, as the pipeline would leave them; roots the account already has are
+  skipped; `renames` in the JSON retitles existing topics. On Railway dev the repo is not
+  on disk until deployed, so pipe it: `railway ssh --service SRL-BE --environment dev --
+  sh -c 'cd /app && .venv/bin/python -' < script.py`.
 
 ## Documentation discipline
 

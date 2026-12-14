@@ -95,6 +95,7 @@ def choose(
     now: float,
     new_today: int,
     new_limit: int,
+    reviewed_today: int = 0,
     last_passage: str | None = None,
     exclude: set[str] | frozenset[str] = frozenset(),
     topic_position: dict[str, float] | None = None,
@@ -128,6 +129,7 @@ def choose(
         "due": len(due),
         "new_available": len(new),
         "new_today": new_today,
+        "reviewed_today": reviewed_today,
         "new_limit": new_limit,
         "new_left": new_left,
         "next_due_at": schedules[upcoming[0].id]["due"] if upcoming else None,
@@ -256,6 +258,21 @@ class StudyPlanner:
             ).all()
         return sum(1 for card_id in rows if card_id in atom_ids)
 
+    def reviewed_since(self, user_id: str, since: float) -> int:
+        """Cards learnt before ``since`` and graded again after it — today's reviews.
+
+        The home ring fills with it while reviews are left (``due`` counts down).
+        """
+        with Session(self.engine) as session:
+            rows = session.exec(
+                select(Review.question_id)
+                .where(Review.user_id == user_id)
+                .group_by(Review.question_id)
+                .having(func.min(Review.reviewed_at) < since)
+                .having(func.max(Review.reviewed_at) >= since)
+            ).all()
+        return len(rows)
+
     def last_graded(self, user_id: str) -> str | None:
         with Session(self.engine) as session:
             return session.exec(
@@ -310,13 +327,14 @@ class StudyPlanner:
             if a.topic_id in scope or (a.other_topic_id and a.other_topic_id in scope)]
         last = self.last_graded(user_id)
         last_passage = next((a.passage_id for a in everything if a.id == last), None)
+        since = day_start(now, tz_offset_minutes)
         new_today = self.introduced_since(
-            user_id, day_start(now, tz_offset_minutes),
-            {a.id for a in everything if a.kind in LEARNABLE})
+            user_id, since, {a.id for a in everything if a.kind in LEARNABLE})
 
         return choose(
             pool, pool_schedules, now=now, new_today=new_today,
-            new_limit=self.settings.daily_new_atoms, last_passage=last_passage,
+            new_limit=self.settings.daily_new_atoms,
+            reviewed_today=self.reviewed_since(user_id, since), last_passage=last_passage,
             exclude=exclude, topic_position=self.topic_positions(user_id),
             started_topics=started, blocked_topics=blocked,
             learn_ahead_seconds=self.settings.learn_ahead_minutes * 60,

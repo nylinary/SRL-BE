@@ -310,6 +310,7 @@ check("next is not a sibling of the card just graded",
       second.atom is not None and second.atom.passage_id != first_pick.atom.passage_id,
       f"{second.reason}")
 check("today's count moved", second.counts["new_today"] == 1)
+check("a card first graded today is not one of today's reviews", second.counts["reviewed_today"] == 0)
 
 limited = SimpleNamespace(**{**vars(SETTINGS), "daily_new_atoms": 1})
 check("a daily limit of one is spent", StudyPlanner(engine, store, limited)
@@ -408,6 +409,15 @@ check("another owner gets 404 on the topic", http.get(f"/api/topics/{root.id}").
 check("…on the atom", http.get(f"/api/atoms/{atom_id}").status_code == 404)
 check("…on the run", http.get(f"/api/runs/{run.id}").status_code == 404)
 check("…and an empty topic list", http.get("/api/topics").json()["topics"] == [])
+
+# A card learnt "yesterday" and graded again now is one of today's reviews.
+since = time.time() - 3600
+before = planner.reviewed_since(USER, since)
+old_card = next(c.id for c in atoms if c.id not in store.schedules(USER))
+store.record(USER, old_card, 3, now=datetime.fromtimestamp(since - 86400, tz=timezone.utc))
+store.record(USER, old_card, 3)
+check("a card learnt before today and graded again is one of today's reviews",
+      planner.reviewed_since(USER, since) == before + 1)
 
 print()
 if failures:
