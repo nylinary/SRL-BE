@@ -94,6 +94,12 @@ schema on import.
   on disk until deployed, so pipe it: `railway ssh --service SRL-BE --environment dev --
   sh -c 'cd /app && .venv/bin/python -' < script.py`.
 
+- **English demo account for screenshots** → `DEMO_PASSWORD=… python scripts/clone_demo_en.py
+  <source email> demo@example.com scripts/demo_en_strings.json > scripts/demo_en_cards.json`
+  with `DATABASE_URL` set (dev only; refuses production). Copies the source account's topics,
+  cards, schedule and grade history with every text replaced from the RU→EN strings file;
+  re-running wipes and recopies the demo account. On Railway dev pipe it like the seed script.
+
 ## Documentation discipline
 
 Update the relevant `docs/` page in the **same commit** as any change to endpoints, the

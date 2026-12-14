@@ -1,0 +1,1059 @@
+{
+ "source": "edidar2001@gmail.com",
+ "demo": "demo@example.com",
+ "cards": [
+  {
+   "ru_id": "166ca5234ba847ed8018cf842e2bd208",
+   "en_id": "b3086f96b2774246b8fcf88e3974d06b",
+   "kind": "atomic",
+   "question_ru": "Что объявлено внутри универсального декоратора?",
+   "question_en": "What is declared inside the universal decorator?",
+   "answer_ru": "Две обёртки — асинхронная и синхронная",
+   "answer_en": "Two wrappers, an async one and a sync one"
+  },
+  {
+   "ru_id": "f5ad869d5a6f42df806a3f6f7b7a115a",
+   "en_id": "f428d23d38b042ad879cce51aa975389",
+   "kind": "atomic",
+   "question_ru": "Чем универсальный декоратор проверяет, корутинная ли принятая функция?",
+   "question_en": "How does the universal decorator check whether the received function is a coroutine function?",
+   "answer_ru": "asyncio.iscoroutinefunction(func)",
+   "answer_en": "asyncio.iscoroutinefunction(func)"
+  },
+  {
+   "ru_id": "a41a8ec14a7e402a8ffb46eead81f582",
+   "en_id": "2812df5f7fe44051a241834273438693",
+   "kind": "atomic",
+   "question_ru": "В какой момент универсальный декоратор выбирает, какую обёртку вернуть?",
+   "question_en": "When does the universal decorator choose which wrapper to return?",
+   "answer_ru": "Один раз, в момент декорирования",
+   "answer_en": "Once, at decoration time"
+  },
+  {
+   "ru_id": "288dcae0ed8b40d9b9d726ff09675a48",
+   "en_id": "313904df52bc4c74a1421627aaaaa03a",
+   "kind": "atomic",
+   "question_ru": "Чем реализуется передача аргументов в сам декоратор?",
+   "question_en": "How is passing arguments to the decorator itself implemented?",
+   "answer_ru": "Дополнительным верхним уровнем вложенности — функцией, принимающей аргументы",
+   "answer_en": "With an extra outer level of nesting: a function that takes the arguments"
+  },
+  {
+   "ru_id": "9e9623ac75d84cb5bf2e8e01f75cbabb",
+   "en_id": "812a023fab4a4cd990c969f24936e250",
+   "kind": "synthesis",
+   "question_ru": "Расскажи про декораторы в Python: чем декоратор является, зачем он нужен, как устроена обёртка и в какой момент декоратор срабатывает.",
+   "question_en": "Tell me about decorators in Python: what a decorator is, why it is needed, how the wrapper works and when the decorator runs.",
+   "answer_ru": "Что это Декоратор — функция, которая принимает в аргументе другую функцию и возвращает новую: обёрнутую оригинальную функцию. Зачем Чтобы добавить к обёртываемой функции предварительные и завершающие действия, не меняя её тела. Как устроена обёртка Обёртка вызывает оригинальную функцию и возвращает её результат. Предварительные действия выполняются до тела оригинальной функции, завершающие — после него. Во что разворачивается запись @log_calls  над  print_greeting  — это то же самое, что  print_greeting = log_calls(print_greeting) . Когда срабатывает Информация о декораторах фиксируется на этапе компиляции (build-time), а сами вызовы декораторов происходят в момент выполнения байткода (run-time): присваивание  fun = decorator(fun)  выполняется при загрузке модуля.",
+   "answer_en": "What it is A decorator is a function that takes another function as an argument and returns a new one: the original function, wrapped. Why To add actions before and after the wrapped function without changing its body. How the wrapper works The wrapper calls the original function and returns its result. The actions before run ahead of the original function's body, the actions after run once it is done. What the syntax expands to @log_calls  above  print_greeting  is the same as  print_greeting = log_calls(print_greeting) . When it runs Information about decorators is recorded at compile time (build-time), while the decorators themselves are called when the bytecode runs (run-time): the assignment  fun = decorator(fun)  is executed when the module is loaded."
+  },
+  {
+   "ru_id": "0284e35392f84906bbe623ef8d9113bc",
+   "en_id": "09ad399997bc42729374106f69efecfd",
+   "kind": "atomic",
+   "question_ru": "Чем запись декоратора с параметрами отличается от записи обычного?",
+   "question_en": "How does writing a decorator with parameters differ from writing an ordinary one?",
+   "answer_ru": "Круглыми скобками:  @log_calls(timed=True)",
+   "answer_en": "Parentheses:  @log_calls(timed=True)"
+  },
+  {
+   "ru_id": "936e3020d70b4b0184b113806354e383",
+   "en_id": "3128051f43474416995a70f0e0e3b4df",
+   "kind": "synthesis",
+   "question_ru": "Расскажи про асинхронный декоратор: чем он отличается от обычного и как устроена его обёртка.",
+   "question_en": "Tell me about the async decorator: how it differs from an ordinary one and how its wrapper works.",
+   "answer_ru": "Требование к обёртке Функция-обёртка асинхронного декоратора должна быть корутиной. Что возвращает сам декоратор Корутину. Как это записывается Обёртку объявляют через  async def , а оригинальную функцию внутри неё вызывают через  await .",
+   "answer_en": "What the wrapper must be The wrapper function of an async decorator must be a coroutine. What the decorator itself returns A coroutine. How it is written The wrapper is declared with  async def , and the original function is called inside it with  await ."
+  },
+  {
+   "ru_id": "f9befdd289ef45fe83e564b0870f1b65",
+   "en_id": "d9bf91a149f143b484e69028a9c87d70",
+   "kind": "synthesis",
+   "question_ru": "Расскажи про декоратор с параметрами: чем он реализуется, как применяется и во что разворачивается.",
+   "question_en": "Tell me about the decorator with parameters: how it is implemented, how it is applied and what it expands to.",
+   "answer_ru": "Чем реализуется Дополнительным верхним уровнем вложенности — функцией, которая принимает аргументы самого декоратора. Как применяется С круглыми скобками:  @log_calls(timed=True) . Во что разворачивается В два вызова подряд: сначала вызывается сам декоратор с аргументами, затем его результат — с декорируемой функцией. async_greeting = log_calls(timed=False)(async_greeting)",
+   "answer_en": "How it is implemented With an extra outer level of nesting: a function that takes the decorator's own arguments. How it is applied With parentheses:  @log_calls(timed=True) . What it expands to Two calls in a row: first the decorator itself is called with its arguments, then its result is called with the decorated function. async_greeting = log_calls(timed=False)(async_greeting)"
+  },
+  {
+   "ru_id": "efaa8b5d5da14d3ab08f256ea56eff61",
+   "en_id": "80eb293ed673451a81c3e897b7d0aebf",
+   "kind": "synthesis",
+   "question_ru": "Расскажи про декораторы в классе: как их оформляют, зачем так делают, как применяют и что меняется в асинхронном случае.",
+   "question_en": "Tell me about decorators in a class: how they are written, why this is done, how they are applied and what changes in the async case.",
+   "answer_ru": "Как оформляют Декораторы можно организовать как методы общего класса. Зачем Чтобы объединить декораторы, относящиеся к одной области ответственности. Как применяют Декоратор, объявленный в классе статическим методом, применяется через имя класса:  @Loggers.log_calls(name=\"Nikita\") . Асинхронный случай Асинхронный метод класса как декоратор отличается от обычного только тем, что возвращает корутину.",
+   "answer_en": "How they are written Decorators can be organized as methods of a shared class. Why To group decorators that belong to the same area of responsibility. How they are applied A decorator declared as a static method in a class is applied through the class name:  @Loggers.log_calls(name=\"Nikita\") . The async case An async class method used as a decorator differs from an ordinary one only in that it returns a coroutine."
+  },
+  {
+   "ru_id": "15a520438e2d4e6681c05ab49a97ff19",
+   "en_id": "353ea939e5594d8ab3fb28aefa4c2b6e",
+   "kind": "atomic",
+   "question_ru": "Каким образом аргумент декоратора виден внутри функции-обёртки?",
+   "question_en": "How is a decorator argument visible inside the wrapper function?",
+   "answer_ru": "По замыканию",
+   "answer_en": "Through the closure"
+  },
+  {
+   "ru_id": "f3a7991d5c1c423fb47918c3392da848",
+   "en_id": "b3bb071f2582449680a3ad85b0206e41",
+   "kind": "bridge",
+   "question_ru": "Какую обёртку универсальный декоратор возвращает для корутинной функции, как она устроена и в какой момент делается этот выбор?",
+   "question_en": "Which wrapper does the universal decorator return for a coroutine function, how is it built, and when is this choice made?",
+   "answer_ru": "Асинхронную: он проверяет  asyncio.iscoroutinefunction(func)  и возвращает обёртку-корутину, объявленную через  async def , которая вызывает оригинал через  await . Выбор делается один раз — в момент декорирования, а не при каждом вызове.",
+   "answer_en": "The async one: it checks  asyncio.iscoroutinefunction(func)  and returns a coroutine wrapper declared with  async def  that calls the original with  await . The choice is made once, at decoration time, not on every call."
+  },
+  {
+   "ru_id": "1750bdf199a0455291c2aa2b9807bb83",
+   "en_id": "752641dad6b14008b5c8437ca58a7c16",
+   "kind": "atomic",
+   "question_ru": "Что декоратор принимает на вход?",
+   "question_en": "What does a decorator take as input?",
+   "answer_ru": "Другую функцию",
+   "answer_en": "Another function"
+  },
+  {
+   "ru_id": "4ee3796e7b0b4c8dbb12c1991546b66b",
+   "en_id": "9b2b9d212cc94fedb38fecb564c03377",
+   "kind": "atomic",
+   "question_ru": "Что декоратор возвращает?",
+   "question_en": "What does a decorator return?",
+   "answer_ru": "Новую функцию — обёрнутую оригинальную",
+   "answer_en": "A new function: the original one, wrapped"
+  },
+  {
+   "ru_id": "2c032e12ac20458cb2e7b06636f311c2",
+   "en_id": "50a4920e977c4405955277bb05395024",
+   "kind": "atomic",
+   "question_ru": "Какие действия декоратор позволяет добавить к обёртываемой функции?",
+   "question_en": "What kind of actions does a decorator let you add to the wrapped function?",
+   "answer_ru": "Предварительные и завершающие",
+   "answer_en": "Actions before and after it"
+  },
+  {
+   "ru_id": "fc0113766100424684c790fd48aed7ba",
+   "en_id": "b497bfe2db5f4b109393ea7da91a7f23",
+   "kind": "atomic",
+   "question_ru": "Что декоратор позволяет сделать с аргументами, которые передают в обёртываемую функцию?",
+   "question_en": "What does a decorator let you do with the arguments passed to the wrapped function?",
+   "answer_ru": "Изменить их",
+   "answer_en": "Change them"
+  },
+  {
+   "ru_id": "eac5d78d6bd94072b4f8986a46e11481",
+   "en_id": "51db3a228a5a40e2a11fca6c72a60fcd",
+   "kind": "atomic",
+   "question_ru": "На каком этапе фиксируется информация о декораторах?",
+   "question_en": "At what stage is information about decorators recorded?",
+   "answer_ru": "На этапе компиляции (build-time)",
+   "answer_en": "At compile time (build-time)"
+  },
+  {
+   "ru_id": "5ca67dee030449c8906f5b3bfcb9ed3a",
+   "en_id": "9efb19170c8d42b68b1d28a6ef89f1bd",
+   "kind": "atomic",
+   "question_ru": "В какой момент происходят сами вызовы декораторов?",
+   "question_en": "When are the decorators actually called?",
+   "answer_ru": "В момент выполнения байткода (run-time)",
+   "answer_en": "When the bytecode runs (run-time)"
+  },
+  {
+   "ru_id": "5479d5d89aa64fd8919652c5f676c31f",
+   "en_id": "856c219490cf40749ab7f5bd0a968fba",
+   "kind": "atomic",
+   "question_ru": "В какой момент выполняется присваивание  fun = decorator(fun) ?",
+   "question_en": "When is the assignment  fun = decorator(fun)  executed?",
+   "answer_ru": "В момент загрузки модуля",
+   "answer_en": "When the module is loaded"
+  },
+  {
+   "ru_id": "4ea01374eb204abaa2297132f457beaf",
+   "en_id": "5d15c29d22244f11a2c30450397bed76",
+   "kind": "atomic",
+   "question_ru": "Во что разворачивается запись  @log_calls  над функцией  print_greeting ?",
+   "question_en": "What does  @log_calls  above the function  print_greeting  expand to?",
+   "answer_ru": "print_greeting = log_calls(print_greeting)",
+   "answer_en": "print_greeting = log_calls(print_greeting)"
+  },
+  {
+   "ru_id": "b5a07e9039ae4813999761f1556e47ca",
+   "en_id": "069d4f3538624e2b95059392e9700604",
+   "kind": "atomic",
+   "question_ru": "Что функция-обёртка делает с оригинальной функцией?",
+   "question_en": "What does the wrapper function do with the original function?",
+   "answer_ru": "Вызывает её и возвращает её результат",
+   "answer_en": "Calls it and returns its result"
+  },
+  {
+   "ru_id": "31cc741d7b7b40ada8470ccc65acc6c1",
+   "en_id": "5c5564a3e51e4bf7a4b87ad5a0923c37",
+   "kind": "atomic",
+   "question_ru": "В каком порядке выполняются действия обёртки и тело оригинальной функции?",
+   "question_en": "In what order do the wrapper's actions and the original function's body run?",
+   "answer_ru": "Предварительные действия обёртки, тело функции, завершающие действия обёртки",
+   "answer_en": "The wrapper's actions before, the function body, the wrapper's actions after"
+  },
+  {
+   "ru_id": "b6cf90afdb504a20b461b56162a59d97",
+   "en_id": "7dc5b9d26f0f44d886e0d768e0ca6eb9",
+   "kind": "atomic",
+   "question_ru": "Как внутри обёртки получить имя оригинальной функции?",
+   "question_en": "How do you get the original function's name inside the wrapper?",
+   "answer_ru": "func.__name__",
+   "answer_en": "func.__name__"
+  },
+  {
+   "ru_id": "90d8d9afc22c47e9a0eca66eca5330ea",
+   "en_id": "16584c32743a4eadb30e53fe9b6b8614",
+   "kind": "atomic",
+   "question_ru": "Чем должна быть функция-обёртка асинхронного декоратора?",
+   "question_en": "What must the wrapper function of an async decorator be?",
+   "answer_ru": "Корутиной",
+   "answer_en": "A coroutine"
+  },
+  {
+   "ru_id": "c73f2ad79a9e408baff6397bc8767459",
+   "en_id": "da242ce27dce4b78825984dc8d40b349",
+   "kind": "atomic",
+   "question_ru": "Что должен возвращать асинхронный декоратор?",
+   "question_en": "What must an async decorator return?",
+   "answer_ru": "Корутину",
+   "answer_en": "A coroutine"
+  },
+  {
+   "ru_id": "a8bbb842704a4198979104f249e7a400",
+   "en_id": "9ab44f52282b4e2fbb59718bcd2020d6",
+   "kind": "atomic",
+   "question_ru": "Во что разворачивается запись  @log_calls(timed=False)  над  async_greeting ?",
+   "question_en": "What does  @log_calls(timed=False)  above  async_greeting  expand to?",
+   "answer_ru": "async_greeting = log_calls(timed=False)(async_greeting)",
+   "answer_en": "async_greeting = log_calls(timed=False)(async_greeting)"
+  },
+  {
+   "ru_id": "5910f3877ea0443092490756569361d0",
+   "en_id": "65e9b84e8b4a4aaf9599fb4f5599b62f",
+   "kind": "atomic",
+   "question_ru": "Сколько вызовов и в каком порядке делает декоратор с параметрами при применении?",
+   "question_en": "How many calls, and in what order, does a decorator with parameters make when applied?",
+   "answer_ru": "Два: сначала сам декоратор с аргументами, затем его результат — с декорируемой функцией",
+   "answer_en": "Two: first the decorator itself with its arguments, then its result with the decorated function"
+  },
+  {
+   "ru_id": "15cab6ffaa8e45719f0e22cab7e7d2d7",
+   "en_id": "a8ee15a95da741b098816d2f04d014b3",
+   "kind": "atomic",
+   "question_ru": "Зачем декораторы собирают в один класс?",
+   "question_en": "Why are decorators collected into one class?",
+   "answer_ru": "Чтобы объединить декораторы, относящиеся к одной области ответственности",
+   "answer_en": "To group decorators that belong to the same area of responsibility"
+  },
+  {
+   "ru_id": "3c0e6941d23646a0b832f294f4d21d0c",
+   "en_id": "903d130e431644dc9c89e66aeb487c71",
+   "kind": "atomic",
+   "question_ru": "Как применяют декоратор, объявленный в классе статическим методом?",
+   "question_en": "How is a decorator declared as a static method in a class applied?",
+   "answer_ru": "Через имя класса:  @Loggers.log_calls(name=\"Nikita\")",
+   "answer_en": "Through the class name:  @Loggers.log_calls(name=\"Nikita\")"
+  },
+  {
+   "ru_id": "54ee4d113ba34c72b59d512c18e35c27",
+   "en_id": "dd9a3c7c3c074f20981d4f9a0f54751a",
+   "kind": "atomic",
+   "question_ru": "При каком условии метод класса служит декоратором без  @staticmethod ?",
+   "question_en": "When does a class method work as a decorator without  @staticmethod ?",
+   "answer_ru": "Если он не принимает  self",
+   "answer_en": "If it does not take  self"
+  },
+  {
+   "ru_id": "ff4b015539964679aef5e03839ad1a0a",
+   "en_id": "13a2d057890e43d3a5e7350ce1792f06",
+   "kind": "atomic",
+   "question_ru": "Чем асинхронный метод класса как декоратор отличается от обычного?",
+   "question_en": "How does an async class method used as a decorator differ from an ordinary one?",
+   "answer_ru": "Возвращает корутину",
+   "answer_en": "It returns a coroutine"
+  },
+  {
+   "ru_id": "b0f75aba3aba46ea907956a407789248",
+   "en_id": "5e51c6ac027443a0a13e38640b3f42cb",
+   "kind": "atomic",
+   "question_ru": "Как оформляют декораторы, когда их собирают в один класс?",
+   "question_en": "How are decorators written when they are collected into one class?",
+   "answer_ru": "Как методы этого класса",
+   "answer_en": "As methods of that class"
+  },
+  {
+   "ru_id": "b05cd228230d40d4bef76eb97568f3c6",
+   "en_id": "61e26cca7ccd497d92343a3e0b7a8e03",
+   "kind": "atomic",
+   "question_ru": "Сколько декораторов класса можно применить к одной функции?",
+   "question_en": "How many class decorators can be applied to one function?",
+   "answer_ru": "Несколько, подряд",
+   "answer_en": "Several, one after another"
+  },
+  {
+   "ru_id": "73a63d20697349f48f7d9575fe6ea7e4",
+   "en_id": "a9660971c4a544e09184642a783476e4",
+   "kind": "synthesis",
+   "question_ru": "Расскажи про универсальный декоратор для синхронных и асинхронных функций: как он устроен внутри, чем он различает функции и когда делает выбор.",
+   "question_en": "Tell me about the universal decorator for sync and async functions: how it is built inside, how it tells functions apart and when it makes the choice.",
+   "answer_ru": "Что внутри Декоратор объявляет внутри себя две обёртки — асинхронную и синхронную — и возвращает одну из них. Чем различает Проверкой  asyncio.iscoroutinefunction(func)  на принятой функции. Когда выбирает Один раз, в момент декорирования, а не при каждом вызове декорированной функции.",
+   "answer_en": "What is inside The decorator declares two wrappers inside itself, an async one and a sync one, and returns one of them. How it tells them apart By checking  asyncio.iscoroutinefunction(func)  on the received function. When it chooses Once, at decoration time, not on every call of the decorated function."
+  },
+  {
+   "ru_id": "b6d4434553d747d2a7ad057f6374697d",
+   "en_id": "5d101f2e8f4e4786935397e01778f086",
+   "kind": "atomic",
+   "question_ru": "Как объявляют функцию-обёртку, чтобы она приняла любые аргументы?",
+   "question_en": "How is a wrapper function declared so that it accepts any arguments?",
+   "answer_ru": "def wrapped(*args, **kwargs)",
+   "answer_en": "def wrapped(*args, **kwargs)"
+  },
+  {
+   "ru_id": "3754dcc81e0547c78ebd530d8e68b1c9",
+   "en_id": "e67d71c859784447bb6710a971a575be",
+   "kind": "atomic",
+   "question_ru": "Как в обёртке асинхронного декоратора вызывают оригинальную функцию?",
+   "question_en": "How does an async decorator's wrapper call the original function?",
+   "answer_ru": "Через  await",
+   "answer_en": "With  await"
+  },
+  {
+   "ru_id": "17520ea37a514e97ad85b812df27cf76",
+   "en_id": "5b8ac36991824e479aabf00a7069511d",
+   "kind": "atomic",
+   "question_ru": "По какому атрибуту можно добраться до оригинальной функции из обёртки, созданной с  functools.wraps ?",
+   "question_en": "Which attribute leads from a wrapper made with  functools.wraps  back to the original function?",
+   "answer_ru": "__wrapped__",
+   "answer_en": "__wrapped__"
+  },
+  {
+   "ru_id": "26b9f7e47a83448fb6bfe9e661b45c09",
+   "en_id": "9e231341ae2040ff83124d4e89e00682",
+   "kind": "atomic",
+   "question_ru": "Чей докстринг напечатает  help()  для функции, обёрнутой декоратором  без   functools.wraps ?",
+   "question_en": "Whose docstring does  help()  print for a function wrapped by a decorator  without   functools.wraps ?",
+   "answer_ru": "Докстринг функции-обёртки.",
+   "answer_en": "The wrapper function's docstring."
+  },
+  {
+   "ru_id": "408730b7ca304e018157f359acb18844",
+   "en_id": "2ed7101aca8a474caba7a72c9c46e3f8",
+   "kind": "atomic",
+   "question_ru": "Что станет со значением  __name__  у обёртки, помеченной  @functools.wraps(func) ?",
+   "question_en": "What happens to  __name__  of a wrapper marked with  @functools.wraps(func) ?",
+   "answer_ru": "Оно станет равно  __name__  исходной функции.",
+   "answer_en": "It becomes the original function's  __name__ ."
+  },
+  {
+   "ru_id": "b290929b37ac4283ae1acc92aab49108",
+   "en_id": "9c1d830f2f0b428d8e4b9a78756af060",
+   "kind": "synthesis",
+   "question_ru": "Расскажи, зачем в декораторе нужен  functools.wraps , как он применяется и что именно делает с обёрткой.",
+   "question_en": "Explain why a decorator needs  functools.wraps , how it is applied and what exactly it does to the wrapper.",
+   "answer_ru": "Зачем нужен Декоратор подменяет функцию своей обёрткой, и снаружи видна уже обёртка:  help()  печатает   докстринг обёртки, а не исходной функции.  functools.wraps  возвращает обёртке «лицо»   оригинала. Как применяется @functools.wraps(func)\ndef wrapper(*args, **kwargs):\n    ... wraps  — сам декоратор, и ему передают оригинальную функцию  func . Что он делает копирует метаданные исходной функции:  __module__ ,  __name__ ,  __qualname__ ,   __doc__ ,  __annotations__ ; добавляет  __wrapped__  — ссылку на оригинальную функцию. Как это видно С  wraps  тот же  help()  печатает уже докстринг исходной функции.",
+   "answer_en": "Why it is needed A decorator replaces the function with its wrapper, so from the outside you see the wrapper:  help()  prints the wrapper's docstring, not the original's.  functools.wraps  gives the wrapper back the original's \"face\". How it is applied @functools.wraps(func)\ndef wrapper(*args, **kwargs):\n    ... wraps  is a decorator itself, and it is given the original function  func . What it does copies the original function's metadata:  __module__ ,  __name__ ,  __qualname__ ,  __doc__ ,  __annotations__ ; adds  __wrapped__ , a reference to the original function. How it shows With  wraps , the same  help()  prints the original function's docstring."
+  },
+  {
+   "ru_id": "b55df690ae414126be9e78b694f92e78",
+   "en_id": "37de94aebd064b5ebcd8c7b8bd378f15",
+   "kind": "atomic",
+   "question_ru": "Откуда берётся значение  __doc__  у обёртки, помеченной  @functools.wraps(func) ?",
+   "question_en": "Where does  __doc__  of a wrapper marked with  @functools.wraps(func)  come from?",
+   "answer_ru": "Из исходной функции:  wraps  копирует её  __doc__ .",
+   "answer_en": "From the original function:  wraps  copies its  __doc__ ."
+  },
+  {
+   "ru_id": "c1f019341fa843e28acb890c9cbcbd0c",
+   "en_id": "afab988a65fb49bcb9315c9d6a4d77ff",
+   "kind": "atomic",
+   "question_ru": "Чей докстринг напечатает  help()  для функции, обёрнутой декоратором  с   functools.wraps ?",
+   "question_en": "Whose docstring does  help()  print for a function wrapped by a decorator  with   functools.wraps ?",
+   "answer_ru": "Докстринг исходной функции.",
+   "answer_en": "The original function's docstring."
+  },
+  {
+   "ru_id": "cdba1d880c5a45b08201430189bffd15",
+   "en_id": "173477516a734a92abf2766f6e17ce8b",
+   "kind": "atomic",
+   "question_ru": "Как подключить  functools.wraps  внутри декоратора?",
+   "question_en": "How do you apply  functools.wraps  inside a decorator?",
+   "answer_ru": "@functools.wraps(func)\ndef wrapper(*args, **kwargs):\n    ...",
+   "answer_en": "@functools.wraps(func)\ndef wrapper(*args, **kwargs):\n    ..."
+  },
+  {
+   "ru_id": "eb0f037a4da541379938682a5bb9c3af",
+   "en_id": "fe7d6482af00470fbe22c197112af453",
+   "kind": "atomic",
+   "question_ru": "Что хранится в атрибуте  __wrapped__ , который  functools.wraps  добавляет обёртке?",
+   "question_en": "What is stored in the  __wrapped__  attribute that  functools.wraps  adds to the wrapper?",
+   "answer_ru": "Ссылка на оригинальную функцию.",
+   "answer_en": "A reference to the original function."
+  },
+  {
+   "ru_id": "ff53c418b1464c29996dd1d2b344fa28",
+   "en_id": "382e4f085b82483b8f04c00c88352417",
+   "kind": "list",
+   "question_ru": "Какие  три  атрибута исходной функции, кроме  __name__  и  __doc__ ,  functools.wraps  копирует в обёртку?",
+   "question_en": "Which  three  attributes of the original function, besides  __name__  and  __doc__ , does  functools.wraps  copy into the wrapper?",
+   "answer_ru": "__module__ __qualname__ __annotations__",
+   "answer_en": "__module__ __qualname__ __annotations__"
+  },
+  {
+   "ru_id": "c3522443d59d45ed9e6cd182e872dc36",
+   "en_id": "39cafabfe8bd4ad2bc5fc1afda982819",
+   "kind": "synthesis",
+   "question_ru": "Расскажи, какими способами можно сделать один объект одновременно контекстным менеджером и декоратором.",
+   "question_en": "Name the ways to make one object both a context manager and a decorator.",
+   "answer_ru": "Способов три: Декоратор с  if ... else  — функция с  func=None , которая по наличию аргумента   возвращает либо обёртку, либо экземпляр контекстного менеджера. Класс с методом  __call__  — один класс реализует и протокол  with , и применение   экземпляра как декоратора. contextlib.ContextDecorator  — наследование, которое делает декоратор из   контекстного менеджера без дополнительного кода.",
+   "answer_en": "There are three: Decorator with  if ... else  — a function with  func=None  that, depending on whether the argument is passed, returns either a wrapper or a context manager instance. Class with a  __call__  method — one class implements both the  with  protocol and use of an instance as a decorator. contextlib.ContextDecorator  — inheritance that turns a context manager into a decorator with no extra code."
+  },
+  {
+   "ru_id": "d39fda83650e4a82b5e936d0a0ead25b",
+   "en_id": "a76e18164d874df89576d11e3dccffd1",
+   "kind": "atomic",
+   "question_ru": "Сколько способов сделать один объект одновременно контекстным менеджером и декоратором разбирает эта тема?",
+   "question_en": "How many ways to make one object both a context manager and a decorator does this topic cover?",
+   "answer_ru": "Три.",
+   "answer_en": "Three."
+  },
+  {
+   "ru_id": "02da30561d8247f2a6eb28d321d8c095",
+   "en_id": "a9ee2010da1544d6bef079630d939078",
+   "kind": "atomic",
+   "question_ru": "С каким параметром по умолчанию объявляют функцию  atomic , чтобы она служила и декоратором, и контекстным менеджером?",
+   "question_en": "With what default parameter is the function  atomic  declared so that it works both as a decorator and as a context manager?",
+   "answer_ru": "func=None",
+   "answer_en": "func=None"
+  },
+  {
+   "ru_id": "0ccf7e08dba945fdb58ad86fb24932d3",
+   "en_id": "ecbf97f5809f4315a99131d60a532676",
+   "kind": "atomic",
+   "question_ru": "Что возвращает  atomic  в способе с ветвлением, когда декорируемая функция передана?",
+   "question_en": "What does  atomic  return in the branching approach when the decorated function is passed?",
+   "answer_ru": "Функцию-обёртку.",
+   "answer_en": "The wrapper function."
+  },
+  {
+   "ru_id": "3fab11bec57b43abac81051c7d789f45",
+   "en_id": "834261bd847d41ae86a5bbc2b79ffffe",
+   "kind": "bridge",
+   "question_ru": "Что получает  atomic  первым аргументом при записи  @atomic  и что получает  log_calls  при записи  @log_calls(timed=True) ?",
+   "question_en": "What does  atomic  receive as its first argument with  @atomic , and what does  log_calls  receive with  @log_calls(timed=True) ?",
+   "answer_ru": "@atomic  без скобок передаёт в  atomic  саму декорируемую функцию.  @log_calls(timed=True)  сначала вызывает  log_calls  с аргументом  timed=True , а декорируемую функцию получает уже результат этого вызова.",
+   "answer_en": "@atomic  without parentheses passes the decorated function itself to  atomic .  @log_calls(timed=True)  first calls  log_calls  with  timed=True , and the decorated function goes to the result of that call."
+  },
+  {
+   "ru_id": "9dfe99cd4ccc4b94a9ace2f9ea2a068b",
+   "en_id": "0b45871f12e04eea801c002d9e079625",
+   "kind": "synthesis",
+   "question_ru": "Расскажи, как сделать объект контекстным менеджером и декоратором через ветвление по аргументу: как объявлена функция, что она возвращает и чем различаются формы её применения.",
+   "question_en": "Explain how to make an object both a context manager and a decorator by branching on the argument: how the function is declared, what it returns and how its two forms of use differ.",
+   "answer_ru": "Объявление Функция объявляется с параметром по умолчанию:  def atomic(func=None) . Что возвращает если  func  передан — функцию-обёртку; если  func  не передан — экземпляр класса-контекстного менеджера (класс объявлен   внутри  atomic ). Две формы применения @atomic  без скобок передаёт декорируемую функцию первым аргументом, поэтому срабатывает   первая ветка.  atomic()  вызывается без аргументов — срабатывает вторая, и объект   попадает в  with .",
+   "answer_en": "Declaration The function is declared with a default parameter:  def atomic(func=None) . What it returns if  func  is passed, the wrapper function; if  func  is not passed, an instance of the context manager class (the class is declared inside  atomic ). Two forms of use @atomic  without parentheses passes the decorated function as the first argument, so the first branch runs.  atomic()  is called with no arguments, so the second branch runs and the object goes into  with ."
+  },
+  {
+   "ru_id": "d61b91b1bc944d2c8a24f9614140a709",
+   "en_id": "0847900cb5894cfb8356107e0c3ff364",
+   "kind": "atomic",
+   "question_ru": "Что получает  atomic , если применить его как  @atomic  — без скобок?",
+   "question_en": "What does  atomic  receive when applied as  @atomic , without parentheses?",
+   "answer_ru": "Декорируемую функцию первым аргументом.",
+   "answer_en": "The decorated function as its first argument."
+  },
+  {
+   "ru_id": "eba856a7805f4f49a153ae72616a1d53",
+   "en_id": "1efcbcb27da84dd6af8f1e3372e68dcd",
+   "kind": "atomic",
+   "question_ru": "Где объявлен класс-контекстный менеджер в способе с ветвлением по аргументу?",
+   "question_en": "Where is the context manager class declared in the branching approach?",
+   "answer_ru": "Внутри функции  atomic .",
+   "answer_en": "Inside the function  atomic ."
+  },
+  {
+   "ru_id": "fa7e79d16c164e1a96ecd4a84f4ce1d8",
+   "en_id": "10520d11a5664604a8e12cad734c04d6",
+   "kind": "atomic",
+   "question_ru": "Что возвращает  atomic  в способе с ветвлением, когда аргумент не передан?",
+   "question_en": "What does  atomic  return in the branching approach when no argument is passed?",
+   "answer_ru": "Экземпляр класса-контекстного менеджера.",
+   "answer_en": "An instance of the context manager class."
+  },
+  {
+   "ru_id": "15772a36b6f04d9ea67f055de98a8d7b",
+   "en_id": "3fb7110d29bb43be91fce7683be5c75c",
+   "kind": "atomic",
+   "question_ru": "В какой форме применяют как декоратор класс с методом  __call__ ?",
+   "question_en": "In what form is a class with a  __call__  method applied as a decorator?",
+   "answer_ru": "Со скобками:  @atomic()  — декоратором работает экземпляр.",
+   "answer_en": "With parentheses:  @atomic() . The instance is what works as the decorator."
+  },
+  {
+   "ru_id": "400f0f6c008741ceb5495538e3a342de",
+   "en_id": "0503f21937924a758a7a4457a4abaf5c",
+   "kind": "atomic",
+   "question_ru": "Внутри какой конструкции обёртка, возвращённая из  __call__ , вызывает декорируемую функцию?",
+   "question_en": "Inside which construct does the wrapper returned from  __call__  call the decorated function?",
+   "answer_ru": "Внутри  with self .",
+   "answer_en": "Inside  with self ."
+  },
+  {
+   "ru_id": "4d1028a664914b3f87cb15d471b73468",
+   "en_id": "f0d5a2e1055c42c4ad6b1620eb12b8d9",
+   "kind": "synthesis",
+   "question_ru": "Расскажи, как класс с методом  __call__  работает и контекстным менеджером, и декоратором: что в нём объявлено, что делает  __call__  и как это применяется.",
+   "question_en": "Explain how a class with a  __call__  method works as both a context manager and a decorator: what it declares, what  __call__  does and how it is applied.",
+   "answer_ru": "Что объявлено в классе Один класс реализует три метода:  __enter__ ,  __exit__  и  __call__ . Что делает  __call__ Получает декорируемую функцию и возвращает функцию-обёртку. Обёртка вызывает исходную   функцию внутри  with self , то есть проходит через тот же  __enter__ / __exit__ .   Обёртка помечается  @functools.wraps(func) , чтобы сохранить метаданные оригинала. Как применяется Декоратором работает экземпляр, поэтому запись со скобками:  @atomic() . В  with  тот же   класс используется напрямую:  with atomic() as tr .",
+   "answer_en": "What the class declares One class implements three methods:  __enter__ ,  __exit__  and  __call__ . What  __call__  does It receives the decorated function and returns a wrapper function. The wrapper calls the original function inside  with self , so it goes through the same  __enter__ / __exit__ . The wrapper is marked  @functools.wraps(func)  to keep the original's metadata. How it is applied The instance is the decorator, so it is written with parentheses:  @atomic() . In  with  the same class is used directly:  with atomic() as tr ."
+  },
+  {
+   "ru_id": "5ef66ebd84294a4499c5fbd9a24ca50a",
+   "en_id": "d04ac5a3c5444b85a8ad9c7297adc0d4",
+   "kind": "atomic",
+   "question_ru": "Какие методы должен реализовать класс, чтобы его экземпляр работал и в  with , и как декоратор?",
+   "question_en": "Which methods must a class implement so that its instance works both in  with  and as a decorator?",
+   "answer_ru": "__enter__ ,  __exit__  и  __call__ .",
+   "answer_en": "__enter__ ,  __exit__  and  __call__ ."
+  },
+  {
+   "ru_id": "c9c7743338ed47099d2f05fad91de4d1",
+   "en_id": "b70dc4e3a0244754950ee46a2630e2c0",
+   "kind": "atomic",
+   "question_ru": "Что возвращает метод  __call__ , когда экземпляр класса применяют как декоратор?",
+   "question_en": "What does  __call__  return when an instance of the class is applied as a decorator?",
+   "answer_ru": "Функцию-обёртку вокруг декорируемой функции.",
+   "answer_en": "A wrapper function around the decorated function."
+  },
+  {
+   "ru_id": "0587676b06ea4f12ad821ab0ac87bd9d",
+   "en_id": "a22c5fdbec154ddc95c36639aa81e136",
+   "kind": "atomic",
+   "question_ru": "Какие методы нужно объявить в классе, унаследованном от  contextlib.ContextDecorator ?",
+   "question_en": "Which methods must be declared in a class that inherits from  contextlib.ContextDecorator ?",
+   "answer_ru": "Только  __enter__  и  __exit__ .",
+   "answer_en": "Only  __enter__  and  __exit__ ."
+  },
+  {
+   "ru_id": "637d7919c64441a3b54428ee7a270328",
+   "en_id": "4233906d97754527b2a10fdaf98b9e8d",
+   "kind": "atomic",
+   "question_ru": "От какого класса унаследовать контекстный менеджер, чтобы его можно было применять и как декоратор?",
+   "question_en": "Which class should a context manager inherit from so it can also be used as a decorator?",
+   "answer_ru": "contextlib.ContextDecorator",
+   "answer_en": "contextlib.ContextDecorator"
+  },
+  {
+   "ru_id": "68ab7ad981a645468ba356f07909a5ac",
+   "en_id": "84fe4971d1e24709b320d30481401cfa",
+   "kind": "synthesis",
+   "question_ru": "Расскажи, что даёт наследование от  contextlib.ContextDecorator  и что при этом нужно объявить в классе.",
+   "question_en": "Explain what inheriting from  contextlib.ContextDecorator  gives you and what you need to declare in the class.",
+   "answer_ru": "Что даёт наследование Класс, унаследованный от  contextlib.ContextDecorator , можно применять не только в   with , но и как декоратор — дополнительного кода для этого писать не нужно. Что объявить в классе Достаточно  __enter__  и  __exit__ ;  __call__  писать не надо, его даёт базовый класс.   Применяется со скобками:  @atomic() .",
+   "answer_en": "What inheritance gives you A class that inherits from  contextlib.ContextDecorator  can be used not only in  with  but also as a decorator, with no extra code. What to declare in the class __enter__  and  __exit__  are enough; you don't write  __call__ , the base class provides it. It is applied with parentheses:  @atomic() ."
+  },
+  {
+   "ru_id": "e221d0f8120749199adb8ecded5c724d",
+   "en_id": "8d2e0388ca684b3fae89dea0b1148d3f",
+   "kind": "atomic",
+   "question_ru": "В какой форме применяют как декоратор класс, унаследованный от  contextlib.ContextDecorator ?",
+   "question_en": "In what form is a class inheriting from  contextlib.ContextDecorator  applied as a decorator?",
+   "answer_ru": "Со скобками:  @atomic() .",
+   "answer_en": "With parentheses:  @atomic() ."
+  },
+  {
+   "ru_id": "22a8a95aab6e4188bdd68326bee027f7",
+   "en_id": "187be8f68650453680ba5a00ef18ab44",
+   "kind": "atomic",
+   "question_ru": "Чем список отличается от кортежа?",
+   "question_en": "How does a list differ from a tuple?",
+   "answer_ru": "Список изменяемый, кортеж нет. Поэтому кортеж можно использовать как ключ словаря, а список нельзя.",
+   "answer_en": "A list is mutable, a tuple is not. That is why a tuple can be a dictionary key and a list cannot."
+  },
+  {
+   "ru_id": "d454b231cbdb4f3ab8aa5971ad03b654",
+   "en_id": "6c177722868342c3a0d19fb75453aa4b",
+   "kind": "atomic",
+   "question_ru": "За какое время словарь находит значение по ключу?",
+   "question_en": "How fast does a dictionary find a value by key?",
+   "answer_ru": "В среднем за O(1): словарь — это хеш-таблица, ключ сразу указывает на ячейку.",
+   "answer_en": "O(1) on average: a dictionary is a hash table, so the key points straight to its slot."
+  },
+  {
+   "ru_id": "dac07dea517b47d3abf03c677d1a78cb",
+   "en_id": "250f2afdb34a49039f43cf9c35539b69",
+   "kind": "atomic",
+   "question_ru": "Что вернёт  [1, 2, 3, 4, 5][1:4] ?",
+   "question_en": "What does  [1, 2, 3, 4, 5][1:4]  return?",
+   "answer_ru": "[2, 3, 4] : начало включается, конец нет.",
+   "answer_en": "[2, 3, 4] : the start is included, the end is not."
+  },
+  {
+   "ru_id": "ca167405a3fa4163a23742f574cce6e3",
+   "en_id": "38614b5452414bf0adf6fe1aeaea6639",
+   "kind": "atomic",
+   "question_ru": "Как перевернуть список срезом?",
+   "question_en": "How do you reverse a list with a slice?",
+   "answer_ru": "lst[::-1]  — шаг −1 идёт с конца к началу и создаёт новый список.",
+   "answer_en": "lst[::-1] : a step of −1 goes from the end to the start and creates a new list."
+  },
+  {
+   "ru_id": "a84ba719b0cf41df9602b0b38784321c",
+   "en_id": "e4465b57a4514922924e149aca11ffca",
+   "kind": "atomic",
+   "question_ru": "Меняет ли срез исходный список?",
+   "question_en": "Does a slice change the original list?",
+   "answer_ru": "Нет, срез создаёт новый список (поверхностную копию). Исходный остаётся прежним.",
+   "answer_en": "No, a slice creates a new list (a shallow copy). The original stays the same."
+  },
+  {
+   "ru_id": "47438445ac744eb184f8d264099dbcb6",
+   "en_id": "9089a5a9092a4d26afd472be04ef4bc8",
+   "kind": "atomic",
+   "question_ru": "Как взять каждый второй элемент списка?",
+   "question_en": "How do you take every second element of a list?",
+   "answer_ru": "lst[::2]  — третий параметр среза задаёт шаг.",
+   "answer_en": "lst[::2] : the third slice parameter sets the step."
+  },
+  {
+   "ru_id": "3846190d76384e0bb69463074d28fa40",
+   "en_id": "72910e9284a5446ea811506b95de1e0b",
+   "kind": "atomic",
+   "question_ru": "Как получить квадраты чисел от 0 до 9 одной строкой?",
+   "question_en": "How do you get the squares of the numbers 0 to 9 in one line?",
+   "answer_ru": "[x * x for x in range(10)]",
+   "answer_en": "[x * x for x in range(10)]"
+  },
+  {
+   "ru_id": "294faad68bdf49e58cbc0133c392656c",
+   "en_id": "340ca274431743468f2f01b105c266d8",
+   "kind": "atomic",
+   "question_ru": "Как оставить в генераторе списка только чётные числа?",
+   "question_en": "How do you keep only even numbers in a list comprehension?",
+   "answer_ru": "Добавить условие в конце:  [x for x in nums if x % 2 == 0] .",
+   "answer_en": "Add a condition at the end:  [x for x in nums if x % 2 == 0] ."
+  },
+  {
+   "ru_id": "e317f404af0b4670aa6c97eed70f5366",
+   "en_id": "5f35561a2846408485fefa7092671274",
+   "kind": "atomic",
+   "question_ru": "Чем  (x for x in data)  отличается от  [x for x in data] ?",
+   "question_en": "How does  (x for x in data)  differ from  [x for x in data] ?",
+   "answer_ru": "Круглые скобки дают генератор: он отдаёт элементы по одному и не держит весь список в памяти.",
+   "answer_en": "Parentheses give a generator: it yields items one at a time and doesn't keep the whole list in memory."
+  },
+  {
+   "ru_id": "b94327c2d9a74f5299d9e45e4e8a5234",
+   "en_id": "94605be8c92646f191f68a4c313d0ad7",
+   "kind": "atomic",
+   "question_ru": "Как собрать словарь генератором?",
+   "question_en": "How do you build a dictionary with a comprehension?",
+   "answer_ru": "{k: v for k, v in pairs}  — фигурные скобки и пара через двоеточие.",
+   "answer_en": "{k: v for k, v in pairs} : curly braces and a key-value pair with a colon."
+  },
+  {
+   "ru_id": "bf2e6c914095418bb86b1ddf5971b2cf",
+   "en_id": "1e7a490ace45445084f9447b5d612921",
+   "kind": "atomic",
+   "question_ru": "Что будет при  d['x'] , если ключа нет?",
+   "question_en": "What happens with  d['x']  if the key is missing?",
+   "answer_ru": "Исключение  KeyError .",
+   "answer_en": "A  KeyError  exception."
+  },
+  {
+   "ru_id": "62dae5dc65bd4526971bf7177844ca53",
+   "en_id": "fdfd49528a6f4d60b39308fbee41fe16",
+   "kind": "atomic",
+   "question_ru": "Как прочитать ключ, которого может не быть?",
+   "question_en": "How do you read a key that may be missing?",
+   "answer_ru": "d.get('x', default)  вернёт значение по умолчанию вместо ошибки.",
+   "answer_en": "d.get('x', default)  returns the default value instead of raising an error."
+  },
+  {
+   "ru_id": "6e5cd88c73294def9b3229340c37729b",
+   "en_id": "9d9602c2a51949188d29eb37e16fe3e9",
+   "kind": "atomic",
+   "question_ru": "Что делает  d.setdefault('x', []) ?",
+   "question_en": "What does  d.setdefault('x', [])  do?",
+   "answer_ru": "Возвращает  d['x'] , а если ключа нет, сначала записывает туда  [] .",
+   "answer_en": "Returns  d['x'] , and if the key is missing, first stores  []  there."
+  },
+  {
+   "ru_id": "f2f45d9acf034fbe982d3aa9952ce7d5",
+   "en_id": "438d8a1d69b545149462370d602a12ac",
+   "kind": "atomic",
+   "question_ru": "Зачем нужен  collections.defaultdict ?",
+   "question_en": "What is  collections.defaultdict  for?",
+   "answer_ru": "Он сам создаёт значение для нового ключа, например пустой список:  defaultdict(list) .",
+   "answer_en": "It creates the value for a new key by itself, for example an empty list:  defaultdict(list) ."
+  },
+  {
+   "ru_id": "a694c4753b3447eba3ed2108420aaa8c",
+   "en_id": "481a9121f1654895a89e6631e6f47cd4",
+   "kind": "atomic",
+   "question_ru": "Зачем нужен индекс в базе данных?",
+   "question_en": "Why does a database need an index?",
+   "answer_ru": "Чтобы находить строки, не просматривая всю таблицу. Индекс ускоряет чтение, но замедляет запись.",
+   "answer_en": "To find rows without scanning the whole table. An index speeds up reads but slows down writes."
+  },
+  {
+   "ru_id": "9ad8f457dc5342dab4bc6764e75f9fcc",
+   "en_id": "de808038de8248c29faeab90bef25a2c",
+   "kind": "atomic",
+   "question_ru": "Чем платят за индекс?",
+   "question_en": "What do you pay for an index?",
+   "answer_ru": "Местом на диске и скоростью вставки и обновления: при каждой записи индекс тоже меняется.",
+   "answer_en": "Disk space and insert/update speed: every write has to change the index too."
+  },
+  {
+   "ru_id": "b436fbe3a7194d78ab256e1b93f22565",
+   "en_id": "2d333f2e908c4ac485dc0eacc88abd5f",
+   "kind": "atomic",
+   "question_ru": "Какой индекс PostgreSQL создаёт по умолчанию?",
+   "question_en": "Which index does PostgreSQL create by default?",
+   "answer_ru": "B-tree (сбалансированное дерево).",
+   "answer_en": "B-tree (a balanced tree)."
+  },
+  {
+   "ru_id": "9e6bc2f9f4e447888958bfd0ab936db5",
+   "en_id": "1f89e6def62d49f39f5bbb70f3e4dc53",
+   "kind": "atomic",
+   "question_ru": "Для каких условий подходит B-tree?",
+   "question_en": "Which conditions is a B-tree good for?",
+   "answer_ru": "Для равенства и диапазонов:  = ,  < ,  > ,  BETWEEN , а также для  ORDER BY .",
+   "answer_en": "Equality and ranges:  = ,  < ,  > ,  BETWEEN , and also  ORDER BY ."
+  },
+  {
+   "ru_id": "b6c86779e8a64e9e862fae9c5862683d",
+   "en_id": "f12cb7e5ed354f16b577353c2e88e7d8",
+   "kind": "atomic",
+   "question_ru": "Почему поиск в B-tree быстрый?",
+   "question_en": "Why is a B-tree lookup fast?",
+   "answer_ru": "Дерево сбалансировано, поэтому до любой строки одинаково мало шагов: O(log n).",
+   "answer_en": "The tree is balanced, so every row is the same small number of steps away: O(log n)."
+  },
+  {
+   "ru_id": "760384d873fa4885b8cc432f036aac74",
+   "en_id": "2ddfdbc0b7d540c7b3990e256b7aef02",
+   "kind": "atomic",
+   "question_ru": "Поможет ли B-tree для  LIKE '%кот%' ?",
+   "question_en": "Does a B-tree help with  LIKE '%cat%' ?",
+   "answer_ru": "Нет: шаблон начинается с  % , и дерево не знает, с чего начинается значение.",
+   "answer_en": "No: the pattern starts with  % , and the tree doesn't know what the value starts with."
+  },
+  {
+   "ru_id": "704f2c5a7ab649ef912aad2b4a2de81e",
+   "en_id": "fd149870f296469fae8d93f4b9db9059",
+   "kind": "atomic",
+   "question_ru": "Что такое составной индекс?",
+   "question_en": "What is a composite index?",
+   "answer_ru": "Индекс по нескольким столбцам сразу, например  (user_id, created_at) .",
+   "answer_en": "An index on several columns at once, for example  (user_id, created_at) ."
+  },
+  {
+   "ru_id": "4f2e7ed470d04a1dbe23d669755fa470",
+   "en_id": "1fe45d3da1084426bd4a7dc0c1f3c7ad",
+   "kind": "atomic",
+   "question_ru": "Поможет ли индекс  (a, b)  запросу только по  b ?",
+   "question_en": "Does an index on  (a, b)  help a query on  b  alone?",
+   "answer_ru": "Обычно нет: индекс отсортирован сначала по  a , поэтому работает слева направо.",
+   "answer_en": "Usually not: the index is sorted by  a  first, so it works left to right."
+  },
+  {
+   "ru_id": "57e12f109ca24c25aa99345fc1e4b8c8",
+   "en_id": "0dab084cd78b432684f0ee70db4825b6",
+   "kind": "atomic",
+   "question_ru": "В каком порядке ставить столбцы в составном индексе?",
+   "question_en": "In what order should columns go in a composite index?",
+   "answer_ru": "Сначала те, что сравниваются на равенство, потом диапазон или сортировка.",
+   "answer_en": "Equality columns first, then the range or sort column."
+  },
+  {
+   "ru_id": "f890b0f37191439caf077c3838cf0666",
+   "en_id": "8c68807c2a224d32a4f836893999555a",
+   "kind": "atomic",
+   "question_ru": "Почему индекс по  email  не работает для  WHERE lower(email) = ... ?",
+   "question_en": "Why doesn't an index on  email  work for  WHERE lower(email) = ... ?",
+   "answer_ru": "Функция меняет значение. Нужен индекс по выражению:  CREATE INDEX ON users (lower(email)) .",
+   "answer_en": "The function changes the value. You need an expression index:  CREATE INDEX ON users (lower(email)) ."
+  },
+  {
+   "ru_id": "ef2c69465c78492c990ce3bb1ea989f5",
+   "en_id": "f5aba01bc5144c6c87e3ce6cca8b6752",
+   "kind": "atomic",
+   "question_ru": "Почему база может не использовать индекс на маленькой таблице?",
+   "question_en": "Why might the database skip an index on a small table?",
+   "answer_ru": "Прочитать всю таблицу подряд дешевле, чем ходить по индексу.",
+   "answer_en": "Reading the whole table sequentially is cheaper than walking the index."
+  },
+  {
+   "ru_id": "e796e9a94cd54d24b5da70be697b81f5",
+   "en_id": "b8c835c623b9449dbc9da981f2d942e2",
+   "kind": "atomic",
+   "question_ru": "Как увидеть, использует ли запрос индекс?",
+   "question_en": "How do you see whether a query uses an index?",
+   "answer_ru": "Через  EXPLAIN  (или  EXPLAIN ANALYZE ): в плане будет  Index Scan  вместо  Seq Scan .",
+   "answer_en": "With  EXPLAIN  (or  EXPLAIN ANALYZE ): the plan shows  Index Scan  instead of  Seq Scan ."
+  },
+  {
+   "ru_id": "e844b605c00e4dc9a6c8bccd44301ebe",
+   "en_id": "aa89727370114841be9a17ce56900ee5",
+   "kind": "atomic",
+   "question_ru": "Что такое транзакция?",
+   "question_en": "What is a transaction?",
+   "answer_ru": "Группа операций, которая выполняется целиком или не выполняется вообще.",
+   "answer_en": "A group of operations that runs entirely or not at all."
+  },
+  {
+   "ru_id": "c41bbe7fb9a5461f85accb1eec2bd9dc",
+   "en_id": "1e3686ad5cee4828ac39f558abac957d",
+   "kind": "atomic",
+   "question_ru": "Что значит атомарность (A в ACID)?",
+   "question_en": "What does atomicity (the A in ACID) mean?",
+   "answer_ru": "Транзакция выполняется полностью или откатывается полностью, промежуточного состояния нет.",
+   "answer_en": "A transaction either completes fully or is rolled back fully; there is no in-between state."
+  },
+  {
+   "ru_id": "297cd84dde5040deaba58fe17892f338",
+   "en_id": "2970673c394e44288384bc049c1e2dc6",
+   "kind": "atomic",
+   "question_ru": "Что значит согласованность (C в ACID)?",
+   "question_en": "What does consistency (the C in ACID) mean?",
+   "answer_ru": "После транзакции данные соблюдают все правила и ограничения базы.",
+   "answer_en": "After a transaction, the data satisfies all the database's rules and constraints."
+  },
+  {
+   "ru_id": "02edcf367c5a41e491fd79bcb1a956cf",
+   "en_id": "ce88dd0b6ed34ef8a54472254337e11d",
+   "kind": "atomic",
+   "question_ru": "Что значит изолированность (I в ACID)?",
+   "question_en": "What does isolation (the I in ACID) mean?",
+   "answer_ru": "Параллельные транзакции не видят незавершённых изменений друг друга.",
+   "answer_en": "Concurrent transactions don't see each other's uncommitted changes."
+  },
+  {
+   "ru_id": "3e2b37f8c3814e26b6dad83512fbcc7b",
+   "en_id": "29e70a71db24410c9bcce65fbbfaaed0",
+   "kind": "atomic",
+   "question_ru": "Что значит долговечность (D в ACID)?",
+   "question_en": "What does durability (the D in ACID) mean?",
+   "answer_ru": "Подтверждённые изменения сохраняются даже после сбоя сервера.",
+   "answer_en": "Committed changes survive even a server crash."
+  },
+  {
+   "ru_id": "11b16ae8028b4a57889f0d5970963a28",
+   "en_id": "6e62e7a3e7f44c128acc28bf8b0f4ebc",
+   "kind": "atomic",
+   "question_ru": "Какой уровень изоляции в PostgreSQL по умолчанию?",
+   "question_en": "What is PostgreSQL's default isolation level?",
+   "answer_ru": "Read Committed: каждый запрос видит только уже подтверждённые данные.",
+   "answer_en": "Read Committed: each query sees only data that has already been committed."
+  },
+  {
+   "ru_id": "3e9033b2e829438a9c14d6bb731170a9",
+   "en_id": "a024b7f2dfa843b1bde20214ee6989cd",
+   "kind": "atomic",
+   "question_ru": "Что такое «грязное чтение»?",
+   "question_en": "What is a \"dirty read\"?",
+   "answer_ru": "Чтение изменений другой транзакции, которые ещё не подтверждены и могут откатиться.",
+   "answer_en": "Reading another transaction's changes that are not committed yet and may be rolled back."
+  },
+  {
+   "ru_id": "ac6c44bf93e44afab8a4654835dc5b9a",
+   "en_id": "609d6b209de44e15bc96551da261ce82",
+   "kind": "atomic",
+   "question_ru": "Что такое неповторяющееся чтение?",
+   "question_en": "What is a non-repeatable read?",
+   "answer_ru": "Один и тот же запрос в транзакции дважды возвращает разные данные, потому что между ними кто-то подтвердил изменения.",
+   "answer_en": "The same query run twice in one transaction returns different data, because someone committed changes in between."
+  },
+  {
+   "ru_id": "feecd883177f41e880ff3a5aad6c759a",
+   "en_id": "fb533253bd5a4d57b76abec7732016b5",
+   "kind": "atomic",
+   "question_ru": "Какой уровень изоляции самый строгий?",
+   "question_en": "Which isolation level is the strictest?",
+   "answer_ru": "Serializable: результат такой, будто транзакции шли строго по очереди.",
+   "answer_en": "Serializable: the result is as if the transactions ran strictly one after another."
+  },
+  {
+   "ru_id": "7f0eefb714a649ea8424c8ff51700499",
+   "en_id": "34b6bc28d4a64e5698591e5c41c1addc",
+   "kind": "atomic",
+   "question_ru": "Что происходит, когда вводишь адрес сайта в браузере?",
+   "question_en": "What happens when you type a website address into the browser?",
+   "answer_ru": "DNS находит IP-адрес, браузер открывает соединение (TCP и TLS) и отправляет HTTP-запрос.",
+   "answer_en": "DNS finds the IP address, the browser opens a connection (TCP and TLS) and sends an HTTP request."
+  },
+  {
+   "ru_id": "fd6c371153354a9aa8ba1f103754c6a9",
+   "en_id": "2e262fbb1bc64d4bbe961ffb11a9e47b",
+   "kind": "atomic",
+   "question_ru": "Что делает DNS?",
+   "question_en": "What does DNS do?",
+   "answer_ru": "Переводит доменное имя, например  example.com , в IP-адрес.",
+   "answer_en": "Translates a domain name, such as  example.com , into an IP address."
+  },
+  {
+   "ru_id": "b7073909e2c6428ea1f2d0f692bcda52",
+   "en_id": "012a3f961a4a4116ba8ee09bbf48d3ee",
+   "kind": "atomic",
+   "question_ru": "Что хранит DNS-запись типа A?",
+   "question_en": "What does a DNS A record hold?",
+   "answer_ru": "IPv4-адрес домена. Запись AAAA хранит IPv6-адрес.",
+   "answer_en": "The domain's IPv4 address. An AAAA record holds the IPv6 address."
+  },
+  {
+   "ru_id": "77e16c8e001c46b99cb3bfbeb83bda8f",
+   "en_id": "dc5bcc3ccc354b07b5a27283f7915bfc",
+   "kind": "atomic",
+   "question_ru": "Зачем нужна запись CNAME?",
+   "question_en": "What is a CNAME record for?",
+   "answer_ru": "Она делает имя псевдонимом другого имени:  www.example.com  →  example.com .",
+   "answer_en": "It makes a name an alias of another name:  www.example.com  →  example.com ."
+  },
+  {
+   "ru_id": "0919af4d11224e2a94b07e5a0e677e3b",
+   "en_id": "c2e3b5a7821d4cc3bdc81203b5e2801b",
+   "kind": "atomic",
+   "question_ru": "Что такое TTL у DNS-записи?",
+   "question_en": "What is the TTL of a DNS record?",
+   "answer_ru": "Сколько секунд ответ можно держать в кеше, прежде чем спросить снова.",
+   "answer_en": "How many seconds the answer may be cached before asking again."
+  },
+  {
+   "ru_id": "7d09532515c9407b80898df57a9d183d",
+   "en_id": "94f4e2df2a344615af0d7c43a39a9f4f",
+   "kind": "atomic",
+   "question_ru": "Чем TCP отличается от UDP?",
+   "question_en": "How does TCP differ from UDP?",
+   "answer_ru": "TCP гарантирует доставку и порядок пакетов, UDP нет, зато он быстрее и проще.",
+   "answer_en": "TCP guarantees delivery and packet order, UDP doesn't, but it is faster and simpler."
+  },
+  {
+   "ru_id": "fb5a99b3e5d242c1bec348ee3be70ab0",
+   "en_id": "b986a8395ee14ba1924b8e312db9907b",
+   "kind": "atomic",
+   "question_ru": "Что такое тройное рукопожатие TCP?",
+   "question_en": "What is the TCP three-way handshake?",
+   "answer_ru": "SYN → SYN-ACK → ACK: так клиент и сервер договариваются о соединении.",
+   "answer_en": "SYN → SYN-ACK → ACK: this is how the client and server agree on a connection."
+  },
+  {
+   "ru_id": "7339c193564c48fe9c97d421ef6fcf3d",
+   "en_id": "0dc99d417ef449f9b811732d85accce5",
+   "kind": "atomic",
+   "question_ru": "Где выгоднее UDP, чем TCP?",
+   "question_en": "Where is UDP a better fit than TCP?",
+   "answer_ru": "Там, где потеря пакета лучше задержки: звонки, видео, игры, DNS-запросы.",
+   "answer_en": "Where losing a packet is better than waiting: calls, video, games, DNS queries."
+  },
+  {
+   "ru_id": "9f892e1fb5ed43eb85a54507b689b01a",
+   "en_id": "ed923c450dd042ce925565ead512e318",
+   "kind": "atomic",
+   "question_ru": "Чем GET отличается от POST?",
+   "question_en": "How does GET differ from POST?",
+   "answer_ru": "GET читает данные и не должен ничего менять, POST отправляет данные на сервер.",
+   "answer_en": "GET reads data and shouldn't change anything; POST sends data to the server."
+  },
+  {
+   "ru_id": "429206c1cbc144af80ac4f2fdd836db9",
+   "en_id": "311a5767b6574955a3d3e536192d96f6",
+   "kind": "atomic",
+   "question_ru": "Что значит идемпотентный метод?",
+   "question_en": "What does an idempotent method mean?",
+   "answer_ru": "Повтор запроса даёт тот же результат, что и один запрос. Таковы GET, PUT и DELETE, но не POST.",
+   "answer_en": "Repeating the request gives the same result as sending it once. GET, PUT and DELETE are idempotent, POST is not."
+  },
+  {
+   "ru_id": "c963f4e5b8654850b7468726b9d59e6b",
+   "en_id": "8dd8f2217f9447d0b680b3968eba7d45",
+   "kind": "atomic",
+   "question_ru": "Что значат коды 2xx, 4xx и 5xx?",
+   "question_en": "What do 2xx, 4xx and 5xx codes mean?",
+   "answer_ru": "2xx — успех, 4xx — ошибка клиента, 5xx — ошибка сервера.",
+   "answer_en": "2xx is success, 4xx is a client error, 5xx is a server error."
+  },
+  {
+   "ru_id": "065b774c07474a24b61626eb762ee13e",
+   "en_id": "e173872afa8c4b1b95365dc2210fd612",
+   "kind": "atomic",
+   "question_ru": "Чем 401 отличается от 403?",
+   "question_en": "How does 401 differ from 403?",
+   "answer_ru": "401 — ты не вошёл (нет или неверная авторизация), 403 — вошёл, но прав не хватает.",
+   "answer_en": "401: you are not signed in (missing or invalid credentials); 403: you are signed in but lack permission."
+  },
+  {
+   "ru_id": "a09ae41cab604a99a1bd93a5504062c4",
+   "en_id": "4367643009734232b117d371b632226b",
+   "kind": "atomic",
+   "question_ru": "Что значит код 301?",
+   "question_en": "What does code 301 mean?",
+   "answer_ru": "Ресурс переехал навсегда: браузер и поисковики запомнят новый адрес.",
+   "answer_en": "The resource has moved permanently: browsers and search engines will remember the new address."
+  },
+  {
+   "ru_id": "dc818b421429414d889d10462c8f7274",
+   "en_id": "e885a91c31ed491ca6a30a07a7417bce",
+   "kind": "atomic",
+   "question_ru": "Что такое коммит в Git?",
+   "question_en": "What is a commit in Git?",
+   "answer_ru": "Снимок всех файлов проекта с автором, датой, сообщением и ссылкой на предыдущий коммит.",
+   "answer_en": "A snapshot of all project files with an author, a date, a message and a link to the previous commit."
+  },
+  {
+   "ru_id": "b1a3d5a8e7b240e9af9e85f03b147757",
+   "en_id": "4e5647907473465cbaa9d2048d47d14a",
+   "kind": "atomic",
+   "question_ru": "Что такое ветка в Git?",
+   "question_en": "What is a branch in Git?",
+   "answer_ru": "Подвижный указатель на коммит. Создать ветку — почти ничего не стоит.",
+   "answer_en": "A movable pointer to a commit. Creating a branch costs almost nothing."
+  },
+  {
+   "ru_id": "f0d0a54ef1644acaa37e6c08cf49bdab",
+   "en_id": "fdecc8ae18ea4b11917efa935f33ffce",
+   "kind": "atomic",
+   "question_ru": "Что такое fast-forward слияние?",
+   "question_en": "What is a fast-forward merge?",
+   "answer_ru": "Когда в целевой ветке нет новых коммитов, Git просто передвигает указатель вперёд, без коммита слияния.",
+   "answer_en": "When the target branch has no new commits, Git just moves the pointer forward, with no merge commit."
+  },
+  {
+   "ru_id": "a59f2ae1e46a42c39192c638784bd47f",
+   "en_id": "0e635651087041b9b943de0bb1c23ee8",
+   "kind": "atomic",
+   "question_ru": "Откуда берётся конфликт слияния?",
+   "question_en": "Where does a merge conflict come from?",
+   "answer_ru": "Обе ветки изменили одни и те же строки, и Git не знает, какую версию оставить.",
+   "answer_en": "Both branches changed the same lines, and Git doesn't know which version to keep."
+  },
+  {
+   "ru_id": "4695d6edac2f4899813e3c023651e994",
+   "en_id": "505fa81480674d17afdaae65f242055e",
+   "kind": "atomic",
+   "question_ru": "Что делает  git rebase main ?",
+   "question_en": "What does  git rebase main  do?",
+   "answer_ru": "Переносит коммиты текущей ветки поверх  main , будто ветку начали от свежего  main .",
+   "answer_en": "Moves the current branch's commits on top of  main , as if the branch had started from the latest  main ."
+  },
+  {
+   "ru_id": "b5efb6bad8c743e88eca3024cee66302",
+   "en_id": "0b528bb33a5a4142ac4e17f16fae9a58",
+   "kind": "atomic",
+   "question_ru": "Почему нельзя делать rebase опубликованной ветки?",
+   "question_en": "Why shouldn't you rebase a published branch?",
+   "answer_ru": "Rebase создаёт новые коммиты, и история у коллег разойдётся с твоей.",
+   "answer_en": "Rebase creates new commits, and your colleagues' history will diverge from yours."
+  },
+  {
+   "ru_id": "930688afce554c22adb819082c4d8b37",
+   "en_id": "8b862057e97d4bfca62836d730e14fbe",
+   "kind": "atomic",
+   "question_ru": "Чем rebase лучше merge?",
+   "question_en": "Why is rebase better than merge?",
+   "answer_ru": "История остаётся прямой, без лишних коммитов слияния, её легче читать.",
+   "answer_en": "History stays linear, without extra merge commits, so it is easier to read."
+  }
+ ]
+}
