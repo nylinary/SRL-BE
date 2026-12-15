@@ -340,6 +340,7 @@ check("mean retrievability, core twice, unlearnt 0",
       f"{p[async_t.id]}")
 check("a fact with no card is left out (Р41)", p[async_t.id]["facts"] == 2)
 check("known counts facts at R ≥ 0.9", p[async_t.id]["known"] == 1)
+check("started counts facts with a graded card", p[async_t.id]["started"] == 1, f"{p[async_t.id]}")
 set_state(a_async2.id, stability=10, days_ago=10)    # R = 0.9 by FSRS's definition
 p = service.progress(USER, now=NOW)
 check("retrievability decays with time",
@@ -347,7 +348,7 @@ check("retrievability decays with time",
 check("the parent rolls up its subtopic",
       p[parent.id]["facts"] == 3, f"{p[parent.id]}")      # f_parent + async's two
 check("a topic with nothing taught has no progress yet",
-      p[far.id] == {"progress": None, "facts": 0, "known": 0}, f"{p[far.id]}")
+      p[far.id] == {"progress": None, "facts": 0, "known": 0, "started": 0}, f"{p[far.id]}")
 
 f_l1 = facts.create(USER, statement="pickle: байты", topic_ids=[far.id],
                     importance="detail")

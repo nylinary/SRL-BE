@@ -94,7 +94,7 @@ reused from another source counts there.
 |--------|------|:---:|-------|
 | GET | `/api/topics` | 🔐 | Every topic → `{topics:[{id, title, scope, parents[], source_id, position, facts, core_facts, atoms, new, due, learned, synthesis_card_id, progress, facts_total, due_total}]}`. `parents` are `part_of` targets; `learned` = atoms in FSRS `Review` state; `facts`/`due` are the topic's own, `facts_total` (distinct facts) and `due_total` cover the topic and every topic beneath it; `progress` below |
 | GET | `/api/topics/{id}` | 🔐 | The topic page: `parents[]`/`children[]` (`{id,title}`), `passages[]` (`{id, position, heading, text, html}`, in order — the topic's text), `facts[]`, `synthesis`, `progress` and `related` (below) |
-| GET | `/api/graph` | 🔐 | The knowledge map → `{nodes:[{id, title, source_id, progress, facts, known}], edges:[{id, from, to, kind, weight, signals, bridges}], min_weight}`. `part_of` and `prerequisite` edges always; `related` ones from `?min_weight=` up (default `GRAPH_MIN_WEIGHT`, 0.3). `bridges` = live bridge cards on the edge |
+| GET | `/api/graph` | 🔐 | The knowledge map → `{nodes:[{id, title, source_id, progress, facts, known, started}], edges:[{id, from, to, kind, weight, signals, bridges}], min_weight}`. `part_of` and `prerequisite` edges always; `related` ones from `?min_weight=` up (default `GRAPH_MIN_WEIGHT`, 0.3). `bridges` = live bridge cards on the edge |
 | GET | `/api/activity` | 🔐 | The profile screen. `?period=week|month|year` (default `week`), `?offset=` (periods back, 0–520: the week, 30 days or 12 months before; `streak` and `calendar` always end today), `?tz_offset_minutes=` (minutes east of UTC, as for `/api/study/next`) → `{period, from, to, offset, buckets:[{start, reviews, minutes, new}], totals:{reviews, minutes, new, active_days}, streak, calendar:[{date, reviews}], focus_topic, weakest_topic}`. Buckets are days (7 or 30) or months (12); `calendar` is the last 84 days. Only grades the user gave count (`source='direct'`); `new` = cards first graded that day. `minutes` is an estimate from the gaps between answers (each capped at 120 s, a pause over 10 min starts a new sitting worth 30 s; `gitbook/activity.py`). `focus_topic` `{id, title, reviews}` = the home topic answered most in the period; `weakest_topic` `{id, title, progress}` = the started topic with the lowest progress. `400` for another period or an offset beyond ±14 h |
 | GET | `/api/atoms/{id}` | 🔐 | One atom (or `list` card) as the study screen shows it (below). `404` for any other kind |
 
@@ -112,11 +112,12 @@ whose fact has no atom to fall back on (Р24). `unlock` is `{unlocked, points,
 points_with_atom, points_learnt, share, needed_share, children_pending[]}` — how far the
 card is from opening. `toc` is `null` or `{card_id, question_text}`.
 
-**`progress`** (topic page, `/api/graph` nodes): `{progress, facts, known}` — `progress`
+**`progress`** (topic page, `/api/graph` nodes): `{progress, facts, known, started}` — `progress`
 is 0..1, the weighted mean current recall of the facts of the topic **and its
 subtopics** (core facts count twice; a fact with no live card is left out), or `null`
 while nothing is taught yet; `facts` is how many were counted, `known` how many are at
-recall ≥ 0.9 now. It is live (cached 60 s) and falls when nothing is reviewed. The
+recall ≥ 0.9 now, `started` how many have at least one graded card (learnt or being
+learnt; `facts − started` are new — the home screen's "New"). It is live (cached 60 s or until the next grade) and falls when nothing is reviewed. The
 topic list carries the number alone. Rules: [spaced-repetition.md](spaced-repetition.md#topic-progress).
 
 **`related`** (topic page): `[{edge_id, topic_id, title, weight, signals, bridges:[{card_id,

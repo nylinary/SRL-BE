@@ -26,7 +26,8 @@ and of every topic beneath it (``part_of``, cycle-safe), core facts counting twi
 fact's retrievability is the mean over its live learnable cards, an ungraded card
 counting 0 — so a fact is "known" only when every card teaching it is. A fact with no
 live learnable card at all is left out (Р41): nothing could ever raise it, and counting
-it would cap the topic below 100 % forever. Computed live, cached for
+it would cap the topic below 100 % forever. ``started`` counts the facts with at least
+one graded card (learnt or being learnt), so ``facts - started`` are the new ones. Computed live, cached for
 ``PROGRESS_CACHE_SECONDS``; it decays by itself when nothing is reviewed.
 """
 
@@ -36,10 +37,10 @@ import threading
 import time
 from datetime import datetime, timezone
 
-from sqlmodel import Session, select
+from sqlmodel import Session, func, select
 
 from .knowledge import CardPoint, Fact, FactTopic, Topic, TopicEdge
-from .models import Card
+from .models import Card, Review
 
 VERDICT_SCORE = {"strong": 1.0, "weak": 0.5, "none": 0.0}
 
@@ -111,7 +112,7 @@ class GraphService:
         self.engine = engine
         self.store = store
         self.settings = settings
-        self._cache: dict[str, tuple[float, dict]] = {}
+        self._cache: dict[str, tuple[float, float, dict]] = {}
         self._lock = threading.Lock()
 
     # ------------------------------------------------------------- structure
@@ -128,24 +129,34 @@ class GraphService:
     # -------------------------------------------------------------- progress
 
     def progress(self, user_id: str, now: float | None = None) -> dict[str, dict]:
-        """``{topic_id: {progress, facts, known}}`` for every topic of the owner.
+        """``{topic_id: {progress, facts, known, started}}`` for every topic of the owner.
 
         ``progress`` is 0..1, or ``None`` when neither the topic nor its subtopics have a
         fact with a live card yet. ``facts`` is how many facts were counted, ``known``
         how many of them are at retrievability ≥ 0.9 right now — a number a person can
-        read next to the percentage.
+        read next to the percentage. ``started`` is how many have a graded card.
+
+        The cache also ends with the owner's next grade, so the home screen's counts are
+        right as soon as a session ends, not up to a minute later.
         """
         stamp = time.time()
+        last = self._last_graded_at(user_id) if now is None else 0.0
         with self._lock:
             hit = self._cache.get(user_id)
-        if now is None and hit is not None \
+        if now is None and hit is not None and hit[1] == last \
                 and stamp - hit[0] < setting(self.settings, "progress_cache_seconds"):
-            return hit[1]
+            return hit[2]
         value = self._progress(user_id, stamp if now is None else now)
         if now is None:
             with self._lock:
-                self._cache[user_id] = (stamp, value)
+                self._cache[user_id] = (stamp, last, value)
         return value
+
+    def _last_graded_at(self, user_id: str) -> float:
+        with Session(self.engine) as session:
+            return float(session.exec(
+                select(func.max(Review.reviewed_at)).where(Review.user_id == user_id)
+            ).one() or 0.0)
 
     def invalidate(self, user_id: str) -> None:
         with self._lock:
@@ -178,6 +189,8 @@ class GraphService:
             datetime.fromtimestamp(now, tz=timezone.utc))
         fact_r = {fid: sum(recall.get(c, 0.0) for c in ids) / len(ids)
                   for fid, ids in teaching.items()}
+        graded = set(self.store.schedules(user_id))
+        started = {fid for fid, ids in teaching.items() if any(c in graded for c in ids)}
 
         own: dict[str, dict[str, str]] = {}
         for topic_id, fact_id, importance in links:
@@ -191,13 +204,14 @@ class GraphService:
             for sub in below.get(topic_id, ()):
                 facts.update(own.get(sub, {}))
             if not facts:
-                out[topic_id] = {"progress": None, "facts": 0, "known": 0}
+                out[topic_id] = {"progress": None, "facts": 0, "known": 0, "started": 0}
                 continue
             weights = {f: CORE_WEIGHT if imp == "core" else 1.0 for f, imp in facts.items()}
             total = sum(weights.values())
             score = sum(weights[f] * fact_r[f] for f in facts) / total
             out[topic_id] = {"progress": round(score, 4), "facts": len(facts),
-                             "known": sum(1 for f in facts if fact_r[f] >= 0.9)}
+                             "known": sum(1 for f in facts if fact_r[f] >= 0.9),
+                             "started": sum(1 for f in facts if f in started)}
         return out
 
     # ---------------------------------------------------------------- bridges
