@@ -22,10 +22,16 @@ the owner sees next is the job of `gitbook/study.py` (`POST /api/study/next`), f
 
 1. **Due first**, oldest due first. Reviews are never held back by the daily limit —
    postponing a due card is exactly what breaks FSRS.
-2. **Then new atoms, at most `DAILY_NEW_ATOMS` (20) a day.** "A day" is the owner's
-   calendar day: the client sends its UTC offset. An atom counts as introduced on the
-   day of its first grade.
-3. **New atoms in teaching order:** a topic already started before a fresh one, then
+2. **Then new atoms, towards a daily goal** — the owner's `users.daily_new_goal`, else
+   `DAILY_NEW_ATOMS` (10). It is a goal, not a cap (Р48): past it new atoms keep coming
+   and the app shows "12 of 10". "A day" is the owner's calendar day: the client sends
+   its UTC offset. An atom counts as introduced on the day of its first grade.
+3. **Which new atom.** In a session over everything (home's "Start") the **root topic is
+   drawn at random** among those with new atoms — uniformly per topic, and not the root
+   just studied when another is open (Р48: interleaving topics instead of grinding one).
+   The draw is seeded by the day's progress, so the same state gives the same card (home's
+   "next topic" is what "Start" opens). Inside the drawn root, and in a session scoped to
+   one topic, **teaching order:** a topic already started before a fresh one, then
    topic position, then passage order inside the topic, then card order. A topic whose
    `prerequisite` topic still has new atoms waits (Р32: an edge `from → to` of kind
    `prerequisite` means *from* needs *to*, the same reading as `part_of`). If every
@@ -34,7 +40,7 @@ the owner sees next is the job of `gitbook/study.py` (`POST /api/study/next`), f
 4. **Siblings are spread:** the atom just graded and the next one are not from the same
    passage when anything else is available (Anki's "bury siblings": the second card
    would be answered from the first one's afterglow).
-5. **Learn ahead:** with nothing due and no new atom left today, a card due within
+5. **Learn ahead:** with nothing due and no new atom left at all, a card due within
    `LEARN_AHEAD_MINUTES` (20) is shown now instead of making the owner wait out a
    ten-minute learning step.
 6. **The text before the atoms:** the first atom of a topic nobody has started comes with

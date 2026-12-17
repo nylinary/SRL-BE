@@ -140,7 +140,7 @@ class Settings:
     job_poll_seconds: float        # idle sleep between looks at the queue
     job_stale_seconds: int         # a 'running' run older than this was orphaned by a crash
     # --- study discipline (docs/REWORK.md § 6.4, docs/spaced-repetition.md) ---
-    daily_new_atoms: int           # new atoms introduced per local day; 0 = none
+    daily_new_atoms: int           # default daily goal of new atoms (Р48: not a cap)
     learn_ahead_minutes: int       # with nothing due, a card due this soon is shown early
     # --- synthesis cards (docs/REWORK.md § 6.2) ---
     synthesis_unlock_share: float      # share of points whose atoms are learnt to open it
@@ -233,7 +233,7 @@ class Settings:
             mobile_dev_redirects=_env_bool("MOBILE_DEV_REDIRECTS", False),
             job_poll_seconds=float(os.environ.get("JOB_POLL_SECONDS", "2")),
             job_stale_seconds=int(os.environ.get("JOB_STALE_SECONDS", "900")),
-            daily_new_atoms=int(os.environ.get("DAILY_NEW_ATOMS", "20")),
+            daily_new_atoms=int(os.environ.get("DAILY_NEW_ATOMS", "10")),
             learn_ahead_minutes=int(os.environ.get("LEARN_AHEAD_MINUTES", "20")),
             synthesis_unlock_share=float(os.environ.get("SYNTHESIS_UNLOCK_SHARE", "0.8")),
             synthesis_unlock_stability=float(

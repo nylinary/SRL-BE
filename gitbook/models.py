@@ -58,6 +58,8 @@ class User(SQLModel, table=True):
     is_admin: bool = False
     created_at: float = 0.0
     last_login: float = 0.0
+    # New atoms a day the owner aims for (Р48): a goal, not a cap. NULL = DAILY_NEW_ATOMS.
+    daily_new_goal: int | None = None
 
 
 class OAuthAccount(SQLModel, table=True):

@@ -65,7 +65,7 @@ See [ai.md](ai.md).
 `FSRS_PARAMETERS` (blank = library defaults). See [spaced-repetition.md](spaced-repetition.md).
 
 ### Study discipline (optional)
-`DAILY_NEW_ATOMS` (20; new atoms per local day, `0` = none) · `LEARN_AHEAD_MINUTES` (20; with
+`DAILY_NEW_ATOMS` (10; default daily goal of new atoms for an owner without `users.daily_new_goal` — a goal, not a cap, Р48) · `LEARN_AHEAD_MINUTES` (20; with
 nothing due, a card due this soon is shown early) · `SYNTHESIS_UNLOCK_SHARE` (0.8) and
 `SYNTHESIS_UNLOCK_STABILITY` (3 days): when a synthesis card opens · `SYNTHESIS_AGAIN_SHARE`
 (0.3): misses above this grade it `Again` · `TOC_MISS_STREAK` (3): consecutive "forgot the

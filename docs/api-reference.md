@@ -135,16 +135,16 @@ what the weight was made of: `{shared, shared_facts, cosine, llm, reason, weight
 - `topic_id` limits the pool to that topic **and its subtopics** (`part_of`, cycle-safe);
   a bridge card is in when **either** of its topics is. `404` if unknown.
 - `exclude` — the card on screen. `tz_offset_minutes` — minutes **east** of UTC (Moscow
-  `180`; that is `-new Date().getTimezoneOffset()`), so the daily limit counts the
+  `180`; that is `-new Date().getTimezoneOffset()`), so the daily goal counts the
   owner's calendar day.
-- `reason`: `due` · `new` · `ahead` (nothing due, no new left today, shown early within
+- `reason`: `due` · `new` · `ahead` (nothing due, no new card left at all, shown early within
   `LEARN_AHEAD_MINUTES`) · `none` (session over: `card` is `null`).
 - `card` (also the shape of `GET /api/atoms/{id}`): `{id, kind, topic_id, fact_id,
   question_html, question_text, answer_html, progress, preview, archived, fact, passage,
   topic}` — `fact` and `passage` are what the atom was cut from, for after the answer.
 - `intro` is set when `card` is the first atom of a topic nobody has started:
   `{topic_id, title, scope, passages[]}` — show it before the card.
-- `counts`: `{due, new_available, new_today, new_limit, new_left, reviewed_today, next_due_at}`. `reviewed_today` = cards learnt before today and graded again today (the home ring fills with it while reviews are left).
+- `counts`: `{due, new_available, new_today, new_limit, new_left, reviewed_today, next_due_at}`. `new_limit` is the owner's **daily goal** of new cards (Р48: not a cap — new cards keep coming past it), `new_left` = what is left to the goal (0 once met). `reviewed_today` = cards learnt before today and graded again today (the home ring fills with it while reviews are left).
 - A synthesis `card` (`kind:"synthesis"`) also has `checklist: [{point_id, label,
   has_live_atom}]` — the points to grade.
 - A bridge `card` (`kind:"bridge"`) also has `bridge: {edge_id, weight, topics:[{id,

@@ -69,8 +69,30 @@ check("a topic whose prerequisite has new atoms waits",
 check("…unless everything is blocked (a cycle must not stall study)",
       pick(blocked_topics={"A", "B"}).atom.id == "a1")
 c = pick(new_today=20)
-check("the daily limit stops new atoms", (c.reason, c.atom) == ("none", None))
-check("…and says none are left", c.counts["new_left"] == 0)
+check("the daily goal does not stop new atoms (Р48)", (c.reason, c.atom.id) == ("new", "a1"))
+check("…and says the goal is met", c.counts["new_left"] == 0 and c.counts["new_today"] == 20)
+
+print("choose(): interleaving — the root topic is drawn (Р48)")
+import random  # noqa: E402
+
+C1 = Atom("c1", "Csub", "pC1", 0.0, 0.0, 0.1)     # Csub is part of C
+ROOTS = {"Csub": "C"}
+draws = {choose([B1, A3, A1, C1], {}, now=NOW, new_today=0, new_limit=10, topic_position=POS,
+                rng=random.Random(i), roots=ROOTS).atom.topic_id for i in range(40)}
+check("every root topic gets drawn", draws == {"A", "B", "Csub"}, str(draws))
+check("inside the drawn root, teaching order still holds",
+      {choose([A3, A1, A2], {}, now=NOW, new_today=0, new_limit=10,
+              rng=random.Random(i)).atom.id for i in range(10)} == {"a1"})
+check("the root just studied sits out while another is open",
+      {choose([B1, A1, C1], {}, now=NOW, new_today=0, new_limit=10, roots=ROOTS,
+              rng=random.Random(i), last_topic="Csub").atom.topic_id
+       for i in range(20)} == {"A", "B"})
+check("…but not when it is the only one",
+      choose([A1, A3], {}, now=NOW, new_today=0, new_limit=10, rng=random.Random(1),
+             last_topic="A").atom.topic_id == "A")
+check("a root whose only atom is on screen sits out",
+      {choose([B1, A1], {}, now=NOW, new_today=0, new_limit=10, rng=random.Random(i),
+              exclude={"b1"}).atom.id for i in range(10)} == {"a1"})
 
 due = {"a3": {"due": NOW - 10}, "b1": {"due": NOW - 100}}
 check("due cards come before new ones, oldest due first", pick(due).atom.id == "b1")
@@ -313,8 +335,22 @@ check("today's count moved", second.counts["new_today"] == 1)
 check("a card first graded today is not one of today's reviews", second.counts["reviewed_today"] == 0)
 
 limited = SimpleNamespace(**{**vars(SETTINGS), "daily_new_atoms": 1})
-check("a daily limit of one is spent", StudyPlanner(engine, store, limited)
-      .next(USER, now=time.time()).reason == "none")
+met = StudyPlanner(engine, store, limited).next(USER, now=time.time())
+check("a met daily goal still gives new atoms (Р48)",
+      met.reason == "new" and met.counts["new_limit"] == 1 and met.counts["new_left"] == 0)
+check("the same state draws the same card",
+      planner.next(USER, now=time.time()).atom.id == planner.next(USER, now=time.time()).atom.id)
+from sqlmodel import Session as _S  # noqa: E402
+
+from gitbook.models import User as _U  # noqa: E402
+with _S(engine) as _s:
+    _s.merge(_U(id=USER, name="t", daily_new_goal=7))
+    _s.commit()
+check("the owner's own goal wins over DAILY_NEW_ATOMS",
+      planner.next(USER, now=time.time()).counts["new_limit"] == 7)
+with _S(engine) as _s:
+    _s.get(_U, USER).daily_new_goal = None
+    _s.commit()
 check("…in the owner's day, which can start after the grade",
       StudyPlanner(engine, store, limited).next(
           USER, now=time.time(), tz_offset_minutes=0).counts["new_today"] == 1)

@@ -7,16 +7,21 @@ dozens of small cards that only make sense learnt in order:
 
 1. **Due first.** Every atom whose FSRS due time has passed, oldest due first. Reviews
    are never held back by the daily limit — skipping a due card is what breaks FSRS.
-2. **Then new atoms, at most ``DAILY_NEW_ATOMS`` per local day.** The day is the
-   owner's calendar day: the client sends its UTC offset, because "20 a day" counted
+2. **Then new atoms, towards a daily goal.** The goal is the owner's own
+   (``users.daily_new_goal``, else ``DAILY_NEW_ATOMS``, 10) and is a *goal*, not a cap
+   (Р48): past it new atoms keep coming, and the client shows "12 of 10". The day is the
+   owner's calendar day: the client sends its UTC offset, because "10 a day" counted
    over a rolling 24 hours drifts with the time of day one studies.
-3. **New atoms in teaching order:** a topic already started before a fresh one; then
-   topic position; inside a topic, passage order, then card order. A topic whose
+3. **Which new atom.** In a session over everything (home's "Start") the *topic* is
+   drawn at random among the root topics that have new atoms, never the root just
+   studied when another is open (Р48: interleaving). Inside the drawn root — and in a
+   session scoped to one topic — teaching order: a topic already started before a fresh
+   one; then topic position; inside a topic, passage order, then card order. A topic whose
    ``prerequisite`` still has new atoms waits (Р32: an edge ``from → to`` of kind
    ``prerequisite`` reads "*from* needs *to*", the same direction as ``part_of``).
 4. **No two cards of one passage in a row** — Anki's "bury siblings", for the same
    reason: the second card is answered from the first one's afterglow, not from memory.
-5. **Learn ahead.** With nothing due and no new atom left today, a card due within
+5. **Learn ahead.** With nothing due and no new atom left at all, a card due within
    ``LEARN_AHEAD_MINUTES`` is shown now instead of making the owner wait out a
    ten-minute learning step.
 
@@ -35,6 +40,7 @@ topic-scoped session includes a bridge when either of its topics is in scope.
 
 from __future__ import annotations
 
+import random
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
@@ -102,11 +108,19 @@ def choose(
     started_topics: set[str] | None = None,
     blocked_topics: set[str] | None = None,
     learn_ahead_seconds: float = 0.0,
+    roots: dict[str, str] | None = None,
+    rng: random.Random | None = None,
+    last_topic: str | None = None,
 ) -> Choice:
     """The pure decision. Everything it needs is passed in, so it is tested directly.
 
     ``schedules`` is ``{card_id: {"due": epoch, ...}}`` for cards with FSRS state; an
     atom missing from it has never been graded, i.e. is new.
+
+    ``rng`` turns on interleaving: the new atom's root topic (``roots`` maps a topic to
+    its root; a topic missing from it is its own root) is drawn with it, avoiding
+    ``last_topic``'s root. Without it new atoms come in teaching order over the pool.
+    ``new_limit`` is the daily goal: it is reported, never enforced.
     """
     topic_position = topic_position or {}
     started_topics = started_topics or set()
@@ -138,10 +152,12 @@ def choose(
     if due:
         return Choice(_spread(due, last_passage, exclude), "due", counts)
 
-    if new and new_left > 0:
+    if new:
         # A prerequisite blocks only while something else is available: a cycle of
         # prerequisites, or a scope that cut the prerequisite away, must not stall study.
         open_new = [a for a in new if a.topic_id not in blocked_topics] or new
+        if rng is not None:
+            open_new = _draw_root(open_new, roots or {}, rng, last_topic, exclude)
         open_new.sort(key=lambda a: (
             0 if a.topic_id in started_topics else 1,
             topic_position.get(a.topic_id or "", 0.0),
@@ -158,6 +174,29 @@ def choose(
             return Choice(_spread(soon, last_passage, exclude), "ahead", counts)
 
     return Choice(None, "none", counts)
+
+
+def _draw_root(new: list[Atom], roots: dict[str, str], rng: random.Random,
+               last_topic: str | None, exclude) -> list[Atom]:
+    """The new atoms of one root topic, drawn uniformly among the roots that have any.
+
+    Uniform per root, not per atom: weighting by size would let one big topic take most
+    of the draws, which is the one-topic grind interleaving is meant to end. The root
+    just studied sits out while another is open; a root whose only atom is the one on
+    screen does too.
+    """
+    def root(atom: Atom) -> str:
+        topic = atom.topic_id or ""
+        return roots.get(topic, topic)
+
+    by_root: dict[str, list[Atom]] = {}
+    for atom in new:
+        by_root.setdefault(root(atom), []).append(atom)
+    names = sorted(r for r, atoms in by_root.items()
+                   if any(a.id not in exclude for a in atoms)) or sorted(by_root)
+    last_root = roots.get(last_topic, last_topic) if last_topic else None
+    names = [r for r in names if r != last_root] or names
+    return by_root[rng.choice(names)]
 
 
 def _spread(queue: list[Atom], last_passage: str | None, exclude) -> Atom:
@@ -287,6 +326,36 @@ class StudyPlanner:
             ).all()
         return {topic_id: float(position or 0.0) for topic_id, position in rows}
 
+    def roots(self, user_id: str) -> dict[str, str]:
+        """``{topic: its root}`` along ``part_of`` (child → parent), cycle-safe.
+
+        A topic with several parents takes the first one met, sorted, so the answer is
+        stable; a topic with no parent is left out (it is its own root).
+        """
+        with Session(self.engine) as session:
+            rows = session.exec(select(TopicEdge.from_topic_id, TopicEdge.to_topic_id).where(
+                TopicEdge.user_id == user_id, TopicEdge.kind == "part_of")).all()
+        parent: dict[str, str] = {}
+        for child, up in sorted(rows):
+            if child != up:
+                parent.setdefault(child, up)
+        out: dict[str, str] = {}
+        for topic in parent:
+            seen, node = {topic}, topic
+            while node in parent and parent[node] not in seen:
+                node = parent[node]
+                seen.add(node)
+            out[topic] = node
+        return out
+
+    def daily_goal(self, user_id: str) -> int:
+        """The owner's daily goal of new atoms; ``DAILY_NEW_ATOMS`` when unset."""
+        from .models import User
+
+        with Session(self.engine) as session:
+            goal = session.exec(select(User.daily_new_goal).where(User.id == user_id)).first()
+        return int(goal) if goal is not None else self.settings.daily_new_atoms
+
     def prerequisites(self, user_id: str) -> list[tuple[str, str]]:
         """``(needs, needed)`` pairs — see Р32 for the direction."""
         with Session(self.engine) as session:
@@ -328,14 +397,23 @@ class StudyPlanner:
         last = self.last_graded(user_id)
         last_passage = next((a.passage_id for a in everything if a.id == last), None)
         since = day_start(now, tz_offset_minutes)
+        last_topic = next((a.topic_id for a in everything if a.id == last), None)
         new_today = self.introduced_since(
             user_id, since, {a.id for a in everything if a.kind in LEARNABLE})
+        reviewed_today = self.reviewed_since(user_id, since)
+        # Interleaving only over everything; a topic's own session keeps teaching order.
+        # Seeded by the day's progress, not the clock, so the same state draws the same
+        # card: home's "next topic" is the card "Start" opens, and it moves on with a grade.
+        rng = None if scope is not None else random.Random(
+            f"{user_id}:{int(since)}:{new_today}:{reviewed_today}")
 
         return choose(
             pool, pool_schedules, now=now, new_today=new_today,
-            new_limit=self.settings.daily_new_atoms,
-            reviewed_today=self.reviewed_since(user_id, since), last_passage=last_passage,
+            new_limit=self.daily_goal(user_id),
+            reviewed_today=reviewed_today, last_passage=last_passage,
             exclude=exclude, topic_position=self.topic_positions(user_id),
             started_topics=started, blocked_topics=blocked,
             learn_ahead_seconds=self.settings.learn_ahead_minutes * 60,
+            roots=self.roots(user_id) if rng is not None else None, rng=rng,
+            last_topic=last_topic,
         )
