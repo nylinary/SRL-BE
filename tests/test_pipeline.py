@@ -49,6 +49,7 @@ from pipeline.steps import (  # noqa: E402
     dedupe_cards,
     ingest_text,
     run_source,
+    split_topic,
     write_list_cards,
 )
 
@@ -665,6 +666,33 @@ few = ctx.topics.create(USER, title="Одна мелочь")
 ctx.facts.create(USER, statement="мелочь", topic_ids=[few.id], importance="detail")
 check("fewer than two loose details → no question asked",
       write_list_cards(lctx, few) == [] and lister.calls.count("lists") == 1)
+
+print("a passage cut off after a colon is asked again, then joined")
+CUT = {"heading": "Сколько способов", "text": "Есть два (три) способа:"}
+WAYS = {"heading": "Способы", "text": "1. Декоратор с if\n2. Класс с `__call__`"}
+again_split = StubProvider(queues={"split": [
+    {"passages": [CUT], "dropped": ""},
+    {"passages": [{"heading": "Сколько способов",
+                   "text": "Есть два (три) способа:\n\n1. Декоратор с if\n2. Класс"}],
+     "dropped": ""},
+]})
+sctx = make_context(again_split)
+stopic = sctx.topics.create(USER, title="Контекстный менеджер и декоратор")
+ssource = ingest_text(sctx, "Способы", "Есть два (три) способа:\n\n1. Декоратор с if\n2. Класс")
+got = split_topic(sctx, stopic, ssource)
+check("the split is asked a second time", again_split.calls.count("split") == 2,
+      str(again_split.calls))
+check("and the passage keeps the list it announced",
+      len(got) == 1 and got[0].text.endswith("2. Класс"), str([p.text for p in got]))
+
+stubborn = StubProvider(overrides={"split": {"passages": [CUT, WAYS], "dropped": ""}})
+tctx = make_context(stubborn)
+ttopic = tctx.topics.create(USER, title="Упрямая нарезка")
+got = split_topic(tctx, ttopic, ingest_text(tctx, "Упрямая", "Есть два (три) способа: ..."))
+check("asked once more, no further", stubborn.calls.count("split") == 2, str(stubborn.calls))
+check("a repeated cut joins the announcement with the next passage",
+      len(got) == 1 and got[0].text.startswith("Есть два (три) способа:")
+      and "`__call__`" in got[0].text, str([p.text for p in got]))
 
 print("the run log")
 summary = JobRepository(engine).summary(USER)

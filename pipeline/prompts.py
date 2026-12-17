@@ -98,9 +98,22 @@ Rules:
   you cut in `dropped`;
 - text outside this topic's scope is not yours to split: leave it out and say so in
   `dropped`;
+- never end a passage on a line that announces something ("There are three ways:", a
+  sentence ending in a colon): the list, steps or code it announces belong in the same
+  passage, copied in full;
 - `heading` is a few words naming the passage, in the source's language.
 
 {LANGUAGE_RULE}"""
+
+
+def split_dangling(headings: list[str]) -> str:
+    """Step 4, asked again — the first answer cut passages off after a colon."""
+    names = ", ".join(f'"{h}"' for h in headings)
+    return f"""
+
+Your previous answer ended passage(s) {names} on a line that announces something (it
+ends with a colon) and left out what it announced. Split again, and this time put the
+announced list, steps or code from the source into the same passage, in full."""
 
 
 def facts(title: str, heading: str) -> str:

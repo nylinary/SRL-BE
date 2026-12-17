@@ -39,6 +39,11 @@ refuses to guess whose they are.
 
 Nesting from step 3 is written as `part_of` edges; step 9 adds the `related` ones.
 
+Step 4 rejects a passage that ends on an announcement (its last line ends with a colon, as in
+"Есть два (три) способа:") — the list or code it announces was left out. The split is
+asked once more with the problem named; if the second answer repeats it, such a passage
+is joined with the next one. A last passage that still dangles is kept as it is.
+
 ## Running it from the API
 
 The CLI is for judging output; the app runs the same `run_source` in the background.

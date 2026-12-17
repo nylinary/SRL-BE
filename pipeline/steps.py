@@ -317,10 +317,18 @@ def split_topic(ctx: Context, topic: Topic, source) -> list[Passage]:
     existing = ctx.passages.list_for_topic(ctx.user_id, topic.id)
     if existing:
         return existing
-    answer = ctx.llm.ask("split", PassageSplit,
-                         prompts.split(topic.title, topic.scope), source=source.text)
+    instruction = prompts.split(topic.title, topic.scope)
+    answer = ctx.llm.ask("split", PassageSplit, instruction, source=source.text)
+    if any(_dangling(d.text) for d in answer.passages):
+        # A passage that stops on "There are three ways:" announces what it does not
+        # hold — the reader sees a heading, one line and nothing after it. Asked once
+        # more with the problem named; under handoff this is one more round.
+        headings = [d.heading for d in answer.passages if _dangling(d.text)]
+        answer = ctx.llm.ask("split", PassageSplit,
+                             instruction + prompts.split_dangling(headings),
+                             source=source.text)
     rows = []
-    for index, draft in enumerate(answer.passages):
+    for index, draft in enumerate(_join_dangling(answer.passages)):
         text = draft.text.strip()
         if not text:
             continue
@@ -329,6 +337,28 @@ def split_topic(ctx: Context, topic: Topic, source) -> list[Passage]:
             source_span={"heading": draft.heading}, position=float(index),
         ))
     return rows
+
+
+def _dangling(text: str) -> bool:
+    """Whether a passage ends on a line that announces more ("три способа:")."""
+    lines = [line for line in (text or "").strip().splitlines() if line.strip()]
+    return bool(lines) and lines[-1].rstrip().endswith(":")
+
+
+def _join_dangling(drafts: list) -> list:
+    """A passage that still ends on an announcement takes the next one into itself.
+
+    The second answer can repeat the mistake; joining keeps what the announcement was
+    about on the same screen rather than one heading later. The last passage has nothing
+    to join and is kept as it is."""
+    out: list = []
+    for draft in drafts:
+        if out and _dangling(out[-1].text):
+            prev = out[-1]
+            out[-1] = prev.model_copy(update={"text": f"{prev.text.rstrip()}\n\n{draft.text.strip()}"})
+        else:
+            out.append(draft)
+    return out
 
 
 # ------------------------------------------------------------------- step 5: facts
