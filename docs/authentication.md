@@ -31,7 +31,9 @@ Endpoints:
   the app in a browser (Expo Web, `http://localhost:…` / `http://127.0.0.1:…`) only
   where `MOBILE_DEV_REDIRECTS=1` (the dev environment: both point at a developer's
   computer). The URL rides in the signed `state`, and the callback 302s to
-  `<url>?token=<jwt>`. Google sees only `{PUBLIC_BACKEND_URL}/api/auth/google/callback`,
+  `<url>?token=<jwt>`; for `exp://` it instead returns a small page that opens the link
+  from script and shows an "Open the app" button (Expo Go on a published EAS Update,
+  `exp://u.expo.dev/…`, left the Android browser tab blank on the 302). Google sees only `{PUBLIC_BACKEND_URL}/api/auth/google/callback`,
   so the app needs no OAuth client of its own.
 
 Provider specifics (`auth/oauth.py`), all normalised to `Profile(provider, subject,

@@ -8,6 +8,8 @@ which still proxies images referenced by already-imported cards.
 
 from __future__ import annotations
 
+import html
+import json
 import random
 import re
 import secrets
@@ -17,7 +19,7 @@ from datetime import datetime, timezone
 
 from fastapi import Depends, FastAPI, File, HTTPException, Query, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
 from auth import oauth
@@ -324,6 +326,31 @@ def _append(base: str, key: str, value: str) -> str:
     return f"{base}{sep}{key}={value}"
 
 
+def _to_app(url: str):
+    """Send the browser on to ``url`` once sign-in is done.
+
+    A plain 302 works for the web app, the extension and ``srl://``. Expo Go running a
+    published update (``exp://u.expo.dev/…``) left the Android browser tab blank on the
+    302, so for ``exp://`` the tab gets a small page that tries the link itself and shows
+    a button: a tap always lets the browser hand the link to Expo Go.
+    """
+    if not url.startswith("exp://"):
+        return RedirectResponse(url)
+    safe = html.escape(url, quote=True)
+    js = json.dumps(url).replace("<", "\\u003c")    # no </script> from the URL
+    page = f"""<!doctype html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Learny</title></head>
+<body style="margin:0;min-height:100vh;display:flex;flex-direction:column;align-items:center;
+justify-content:center;gap:20px;background:#0b0b0d;color:#fff;font-family:system-ui,sans-serif">
+<p style="margin:0;font-size:18px">Learny</p>
+<a href="{safe}" style="background:#7c4dff;color:#fff;padding:14px 28px;border-radius:12px;
+text-decoration:none;font-size:17px">Открыть приложение · Open the app</a>
+<script>location.href = {js};</script>
+</body></html>"""
+    return HTMLResponse(page)
+
+
 @app.get("/api/auth/{provider}/login")
 def auth_login(provider: str, redirect: str | None = None):
     if provider not in oauth.available_providers():
@@ -344,7 +371,7 @@ def auth_callback(provider: str, code: str | None = None, state: str | None = No
     front = settings.frontend_url or ""
     dest = f"{front}/#/auth/callback"
     if error or not code or not state:
-        return RedirectResponse(_append(dest, "error", error or "login_failed"))
+        return _to_app(_append(dest, "error", error or "login_failed"))
     try:
         payload = read_state(state)
         if payload.get("provider") != provider:
@@ -355,8 +382,8 @@ def auth_callback(provider: str, code: str | None = None, state: str | None = No
         user = users.upsert_from_profile(profile)
         token = _session_for(user)
     except (AuthError, OAuthError) as err:
-        return RedirectResponse(_append(dest, "error", type(err).__name__))
-    return RedirectResponse(_append(dest, "token", token))
+        return _to_app(_append(dest, "error", type(err).__name__))
+    return _to_app(_append(dest, "token", token))
 
 
 @app.get("/api/auth/me")
