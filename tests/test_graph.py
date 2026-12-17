@@ -347,6 +347,20 @@ check("retrievability decays with time",
       abs(p[async_t.id]["progress"] - (2 + 0.9) / 3) < 0.01, f"{p[async_t.id]}")
 check("the parent rolls up its subtopic",
       p[parent.id]["facts"] == 3, f"{p[parent.id]}")      # f_parent + async's two
+relearn = FsrsCard(state=State.Relearning, stability=0.5, difficulty=7.0, step=0,
+                   due=datetime.fromtimestamp(NOW + 60, tz=timezone.utc),
+                   last_review=datetime.fromtimestamp(NOW, tz=timezone.utc))
+with Session(engine) as session:
+    row = session.get(Progress, a_async2.id)
+    row.card_json, row.state = relearn.to_dict(), int(State.Relearning)
+    session.add(row)
+    session.commit()
+p = service.progress(USER, now=NOW)
+check("a card just failed (Relearning) counts 0, not FSRS's ~100 %",
+      abs(p[async_t.id]["progress"] - 2 / 3) < 1e-3 and p[async_t.id]["known"] == 1,
+      f"{p[async_t.id]}")
+set_state(a_async2.id, stability=10, days_ago=10)
+p = service.progress(USER, now=NOW)
 check("a topic with nothing taught has no progress yet",
       p[far.id] == {"progress": None, "facts": 0, "known": 0, "started": 0}, f"{p[far.id]}")
 

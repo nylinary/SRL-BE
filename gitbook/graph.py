@@ -24,7 +24,9 @@ cards, so forgetting a topic later does not take a card out of the rotation mid-
 **Topic progress** is the weighted mean current retrievability of the facts of a topic
 and of every topic beneath it (``part_of``, cycle-safe), core facts counting twice. A
 fact's retrievability is the mean over its live learnable cards, an ungraded card
-counting 0 — so a fact is "known" only when every card teaching it is. A fact with no
+counting 0, and so does a card still in (re)learning: right after a grade, "Again"
+included, FSRS puts its recall at ~100 %, so a card just failed would read as remembered.
+A fact is "known" only when every card teaching it is. A fact with no
 live learnable card at all is left out (Р41): nothing could ever raise it, and counting
 it would cap the topic below 100 % forever. ``started`` counts the facts with at least
 one graded card (learnt or being learnt), so ``facts - started`` are the new ones. Computed live, cached for
@@ -37,6 +39,7 @@ import threading
 import time
 from datetime import datetime, timezone
 
+from fsrs import State
 from sqlmodel import Session, func, select
 
 from .knowledge import CardPoint, Fact, FactTopic, Topic, TopicEdge
@@ -57,6 +60,7 @@ def setting(settings, name: str):
     return getattr(settings, name, DEFAULTS[name]) if settings is not None \
         else DEFAULTS[name]
 LEARNABLE = ("atomic", "list")
+LEARNING_STATES = (int(State.Learning), int(State.Relearning))
 CORE_WEIGHT = 2.0
 
 
@@ -187,9 +191,15 @@ class GraphService:
         recall = self.store.retrievabilities(
             user_id, [c for ids in teaching.values() for c in ids],
             datetime.fromtimestamp(now, tz=timezone.utc))
+        schedules = self.store.schedules(user_id)
+        # A card still in (re)learning counts 0: FSRS puts R at ~100 % right after any
+        # grade, "Again" included, so a card just failed would read as remembered.
+        for card_id, row in schedules.items():
+            if card_id in recall and row["state"] in LEARNING_STATES:
+                recall[card_id] = 0.0
         fact_r = {fid: sum(recall.get(c, 0.0) for c in ids) / len(ids)
                   for fid, ids in teaching.items()}
-        graded = set(self.store.schedules(user_id))
+        graded = set(schedules)
         started = {fid for fid, ids in teaching.items() if any(c in graded for c in ids)}
 
         own: dict[str, dict[str, str]] = {}

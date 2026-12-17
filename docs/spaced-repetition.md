@@ -114,8 +114,10 @@ FSRS **retrievability** (predicted recall right now) of the facts of the topic a
 every topic beneath it (`part_of`, with a visited set against cycles).
 
 - A fact's recall is the mean over its live learnable cards — atoms, and list cards for
-  each of their items; a card never graded counts 0. A fact is known only when every
-  card teaching it is.
+  each of their items; a card never graded counts 0, and so does a card still in
+  Learning or Relearning (FSRS puts R at ~100 % right after any grade, "Again" included,
+  so a card just failed would otherwise read as remembered). A fact is known only when
+  every card teaching it is.
 - `core` facts weigh 2, `detail` facts 1.
 - A fact with **no** live card is left out (Р41): nothing could raise it, and counting
   it would cap the topic below 100 % for good. A topic with nothing taught yet has no
