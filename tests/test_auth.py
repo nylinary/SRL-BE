@@ -112,6 +112,18 @@ check("other https refused", not allowed_token_redirect("https://evil.example.co
 check("lookalike host refused", not allowed_token_redirect("https://chromiumapp.org.evil.com/"))
 check("empty refused", not allowed_token_redirect(None))
 
+print("Expo Go poll sign-in (auth/poll.py)")
+from auth import poll  # noqa: E402
+pid = poll.start()
+check("new poll known", poll.known(pid))
+check("unknown poll", not poll.known("nope") and not poll.known(None))
+check("pending has no token", poll.collect(pid) == (True, None))
+check("deliver", poll.deliver(pid, "T"))
+check("token handed out once", poll.collect(pid) == (True, "T") and poll.collect(pid) == (False, None))
+check("deliver to unknown fails", not poll.deliver("nope", "T"))
+st = read_state(issue_state("google", "n", None, poll="P1"))
+check("state carries poll", st.get("poll") == "P1")
+
 print()
 if failures:
     print(f"{len(failures)} check(s) failed")

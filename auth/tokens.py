@@ -53,10 +53,13 @@ def read_session(token: str) -> dict:
 
 # ------------------------------------------------------------------ oauth state
 
-def issue_state(provider: str, nonce: str, redirect: str | None = None) -> str:
+def issue_state(provider: str, nonce: str, redirect: str | None = None,
+                poll: str | None = None) -> str:
     now = int(time.time())
     payload = {"provider": provider, "nonce": nonce, "redirect": redirect,
                "iat": now, "exp": now + 600, "typ": "state"}
+    if poll:
+        payload["poll"] = poll                # Expo Go collects the token (auth/poll.py)
     return jwt.encode(payload, _secret(), algorithm="HS256")
 
 

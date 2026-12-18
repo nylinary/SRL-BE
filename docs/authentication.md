@@ -35,6 +35,14 @@ Endpoints:
   from script and shows an "Open the app" button (Expo Go on a published EAS Update,
   `exp://u.expo.dev/…`, left the Android browser tab blank on the 302). Google sees only `{PUBLIC_BACKEND_URL}/api/auth/google/callback`,
   so the app needs no OAuth client of its own.
+- **Expo Go collects the token by polling** (dev only, `MOBILE_DEV_REDIRECTS=1`;
+  `auth/poll.py`): `POST /api/auth/poll` → `{id}`; the app opens
+  `/api/auth/{provider}/login?poll=<id>` in a browser tab; the callback stores the token
+  under that id and shows a "Signed in, go back to Learny" page; the app polls
+  `GET /api/auth/poll/<id>` → `{token: null}` until it gets `{token}` (once; 404 when
+  unknown or expired, 10 min). Android browsers never handed the `exp://`/`srl://` link
+  back to Expo Go. In-memory store: one uvicorn process. Not for prod: whoever holds a
+  poll id gets the session of whoever signs in with it.
 
 Provider specifics (`auth/oauth.py`), all normalised to `Profile(provider, subject,
 email, email_verified, name, avatar)`:

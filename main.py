@@ -22,7 +22,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
-from auth import oauth
+from auth import oauth, poll as auth_poll
 from auth.deps import bind_users, get_current_user, require_admin
 from auth.oauth import OAuthError
 from auth.tokens import AuthError, allowed_token_redirect, issue_session, issue_state, read_state
@@ -351,10 +351,47 @@ text-decoration:none;font-size:17px">Открыть приложение · Open
     return HTMLResponse(page)
 
 
+def _poll_done_page(ok: bool) -> str:
+    text = ("Вход выполнен. Закройте эту вкладку и вернитесь в Learny.<br>"
+            "Signed in. Close this tab and go back to Learny." if ok else
+            "Вход устарел, попробуйте ещё раз.<br>This sign-in expired, please try again.")
+    return f"""<!doctype html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Learny</title></head>
+<body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;
+background:#0b0b0d;color:#fff;font-family:system-ui,sans-serif;text-align:center;padding:24px;
+box-sizing:border-box"><p style="font-size:18px;line-height:1.5">{text}</p></body></html>"""
+
+
+@app.post("/api/auth/poll")
+def auth_poll_start():
+    """Expo Go: a poll id for a social sign-in (dev only, see auth/poll.py)."""
+    if not settings.mobile_dev_redirects:
+        raise HTTPException(status_code=404, detail="Not available")
+    return {"id": auth_poll.start()}
+
+
+@app.get("/api/auth/poll/{poll_id}")
+def auth_poll_collect(poll_id: str):
+    if not settings.mobile_dev_redirects:
+        raise HTTPException(status_code=404, detail="Not available")
+    alive, token = auth_poll.collect(poll_id)
+    if not alive:
+        raise HTTPException(status_code=404, detail="Unknown or expired sign-in")
+    return {"token": token}
+
+
 @app.get("/api/auth/{provider}/login")
-def auth_login(provider: str, redirect: str | None = None):
+def auth_login(provider: str, redirect: str | None = None, poll: str | None = None):
     if provider not in oauth.available_providers():
         raise HTTPException(status_code=404, detail="Provider not available")
+    if poll is not None:                      # Expo Go collects the token by polling
+        if not settings.mobile_dev_redirects or not auth_poll.known(poll):
+            raise HTTPException(status_code=400, detail="Unknown or expired sign-in")
+        state = issue_state(provider, secrets.token_urlsafe(16), None, poll=poll)
+        try:
+            return RedirectResponse(oauth.authorize_url(provider, state))
+        except OAuthError as error:
+            raise HTTPException(status_code=500, detail=str(error)) from error
     # `redirect` lets the browser extension (its chromiumapp.org URL) or the mobile app
     # (srl://, exp:// in dev) receive the token instead of the web app. It's carried (signed) in the state and validated on return.
     dest = redirect if _valid_ext_redirect(redirect) else None
@@ -372,16 +409,23 @@ def auth_callback(provider: str, code: str | None = None, state: str | None = No
     dest = f"{front}/#/auth/callback"
     if error or not code or not state:
         return _to_app(_append(dest, "error", error or "login_failed"))
+    poll_id = None
     try:
         payload = read_state(state)
         if payload.get("provider") != provider:
             raise AuthError("state/provider mismatch")
         if _valid_ext_redirect(payload.get("redirect")):
             dest = payload["redirect"]        # send the token back to the extension
+        poll_id = payload.get("poll") if settings.mobile_dev_redirects else None
         profile = oauth.exchange(provider, code)
         user = users.upsert_from_profile(profile)
         token = _session_for(user)
+        if poll_id:
+            ok = auth_poll.deliver(poll_id, token)
+            return HTMLResponse(_poll_done_page(ok))
     except (AuthError, OAuthError) as err:
+        if poll_id:
+            return HTMLResponse(_poll_done_page(False))
         return _to_app(_append(dest, "error", type(err).__name__))
     return _to_app(_append(dest, "token", token))
 
