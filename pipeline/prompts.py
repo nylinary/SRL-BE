@@ -101,7 +101,8 @@ Rules:
 - never end a passage on a line that announces something ("There are three ways:", a
   sentence ending in a colon): the list, steps or code it announces belong in the same
   passage, copied in full;
-- `heading` is a few words naming the passage, in the source's language.
+- `heading` is a few words naming the passage, in the source's language: plain words, no
+  Markdown or backticks, and not a copy of the passage's own first line.
 
 {LANGUAGE_RULE}"""
 
