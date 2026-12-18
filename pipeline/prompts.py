@@ -19,7 +19,10 @@ from __future__ import annotations
 LANGUAGE_RULE = (
     "Write every question, answer, label and statement in the SAME LANGUAGE as the "
     "source material. Keep code, identifiers and library names exactly as they appear. "
-    "Do not translate technical terms that the source leaves in English."
+    "Do not translate technical terms that the source leaves in English. "
+    "In Markdown text, put inline code in backticks even where the source did not: "
+    "identifiers, expressions and calls (`d.get('x', default)`, `d['x']`, `__call__`), "
+    "exception and class names used as code (`KeyError`)."
 )
 
 # docs/REWORK.md § 6.1. The whole point of the rework: one card, one fact.
