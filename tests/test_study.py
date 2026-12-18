@@ -72,25 +72,26 @@ c = pick(new_today=20)
 check("the daily goal does not stop new atoms (Р48)", (c.reason, c.atom.id) == ("new", "a1"))
 check("…and says the goal is met", c.counts["new_left"] == 0 and c.counts["new_today"] == 20)
 
-print("choose(): interleaving — the root topic is drawn (Р48)")
+print("choose(): interleaving — one pool of fresh topics and new atoms (Р49)")
 import random  # noqa: E402
 
-C1 = Atom("c1", "Csub", "pC1", 0.0, 0.0, 0.1)     # Csub is part of C
-ROOTS = {"Csub": "C"}
-draws = {choose([B1, A3, A1, C1], {}, now=NOW, new_today=0, new_limit=10, topic_position=POS,
-                rng=random.Random(i), roots=ROOTS).atom.topic_id for i in range(40)}
-check("every root topic gets drawn", draws == {"A", "B", "Csub"}, str(draws))
-check("inside the drawn root, teaching order still holds",
-      {choose([A3, A1, A2], {}, now=NOW, new_today=0, new_limit=10,
+FRESH = [Atom(f"f{k}", f"T{k}", f"pT{k}", 0.0, 0.0, 0.0) for k in range(3)]  # 3 unread topics
+OPEN = [Atom(f"o{k}", "O", f"pO{k}", float(k), float(k), 0.0) for k in range(6)]  # 6 new in O
+rng = random.Random(7)
+picks = [choose(FRESH + OPEN, {}, now=NOW, new_today=0, new_limit=10, started_topics={"O"},
+                rng=rng).atom.topic_id for _ in range(3000)]
+share = picks.count("O") / len(picks)
+check("an open topic weighs one per new atom, a fresh topic one (6 of 9)",
+      abs(share - 6 / 9) < 0.04, f"{share:.3f}")
+check("every fresh topic gets drawn", {"T0", "T1", "T2"} <= set(picks))
+check("a fresh topic does not weigh by its size",
+      abs([choose(FRESH[:1] + [Atom(f"x{k}", "X", "pX", 0.0, float(k), 0.0) for k in range(9)], {},
+                  now=NOW, new_today=0, new_limit=10, rng=random.Random(i)).atom.topic_id
+           for i in range(2000)].count("X") / 2000 - 0.5) < 0.05)
+check("inside a drawn topic, teaching order still holds",
+      {choose([A3, A1, A2], {}, now=NOW, new_today=0, new_limit=10, started_topics={"A"},
               rng=random.Random(i)).atom.id for i in range(10)} == {"a1"})
-check("the root just studied sits out while another is open",
-      {choose([B1, A1, C1], {}, now=NOW, new_today=0, new_limit=10, roots=ROOTS,
-              rng=random.Random(i), last_topic="Csub").atom.topic_id
-       for i in range(20)} == {"A", "B"})
-check("…but not when it is the only one",
-      choose([A1, A3], {}, now=NOW, new_today=0, new_limit=10, rng=random.Random(1),
-             last_topic="A").atom.topic_id == "A")
-check("a root whose only atom is on screen sits out",
+check("a topic whose only atom is on screen sits out",
       {choose([B1, A1], {}, now=NOW, new_today=0, new_limit=10, rng=random.Random(i),
               exclude={"b1"}).atom.id for i in range(10)} == {"a1"})
 
@@ -323,8 +324,11 @@ atoms = [c for c in cards.all(USER) if c.kind == "atomic" and not c.archived]
 check("the run made atoms", len(atoms) >= 2, f"{len(atoms)}")
 
 now = time.time()
-first_pick = planner.next(USER, now=now)
-check("first pick is new, from the root topic",
+drawn = planner.next(USER, now=now)
+check("over everything, a new atom is drawn from one of the fresh topics (Р49)",
+      drawn.reason == "new" and drawn.atom.topic_id in {root.id, child.id})
+first_pick = planner.next(USER, scope={root.id, child.id}, now=now)
+check("in a topic's own session, teaching order: the root topic first",
       first_pick.reason == "new" and first_pick.atom.topic_id == root.id)
 store.record(USER, first_pick.atom.id, 3)
 second = planner.next(USER, now=time.time(), exclude={first_pick.atom.id})

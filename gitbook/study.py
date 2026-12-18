@@ -12,11 +12,14 @@ dozens of small cards that only make sense learnt in order:
    (Р48): past it new atoms keep coming, and the client shows "12 of 10". The day is the
    owner's calendar day: the client sends its UTC offset, because "10 a day" counted
    over a rolling 24 hours drifts with the time of day one studies.
-3. **Which new atom.** In a session over everything (home's "Start") the *topic* is
-   drawn at random among the root topics that have new atoms, never the root just
-   studied when another is open (Р48: interleaving). Inside the drawn root — and in a
-   session scoped to one topic — teaching order: a topic already started before a fresh
-   one; then topic position; inside a topic, passage order, then card order. A topic whose
+3. **Which new atom.** In a session over everything (home's "Start") one draw from a
+   common pool (Р49): every topic not started yet counts **1** (drawing it means reading
+   its text and its first atom), every new atom of a started topic counts **1** too.
+   So with 7 new atoms in the one open topic and 29 unopened topics, a new topic comes
+   29 times in 36; each topic opened adds its atoms to the pool and practice grows. A
+   drawn started topic gives its next atom in teaching order. In a session scoped to one
+   topic: teaching order only — a topic already started before a fresh one; then topic
+   position; inside a topic, passage order, then card order. A topic whose
    ``prerequisite`` still has new atoms waits (Р32: an edge ``from → to`` of kind
    ``prerequisite`` reads "*from* needs *to*", the same direction as ``part_of``).
 4. **No two cards of one passage in a row** — Anki's "bury siblings", for the same
@@ -108,18 +111,15 @@ def choose(
     started_topics: set[str] | None = None,
     blocked_topics: set[str] | None = None,
     learn_ahead_seconds: float = 0.0,
-    roots: dict[str, str] | None = None,
     rng: random.Random | None = None,
-    last_topic: str | None = None,
 ) -> Choice:
     """The pure decision. Everything it needs is passed in, so it is tested directly.
 
     ``schedules`` is ``{card_id: {"due": epoch, ...}}`` for cards with FSRS state; an
     atom missing from it has never been graded, i.e. is new.
 
-    ``rng`` turns on interleaving: the new atom's root topic (``roots`` maps a topic to
-    its root; a topic missing from it is its own root) is drawn with it, avoiding
-    ``last_topic``'s root. Without it new atoms come in teaching order over the pool.
+    ``rng`` turns on interleaving: the new atom's topic is drawn with it from the common
+    pool (Р49, :func:`_draw_topic`). Without it new atoms come in teaching order.
     ``new_limit`` is the daily goal: it is reported, never enforced.
     """
     topic_position = topic_position or {}
@@ -157,7 +157,7 @@ def choose(
         # prerequisites, or a scope that cut the prerequisite away, must not stall study.
         open_new = [a for a in new if a.topic_id not in blocked_topics] or new
         if rng is not None:
-            open_new = _draw_root(open_new, roots or {}, rng, last_topic, exclude)
+            open_new = _draw_topic(open_new, started_topics, rng, exclude)
         open_new.sort(key=lambda a: (
             0 if a.topic_id in started_topics else 1,
             topic_position.get(a.topic_id or "", 0.0),
@@ -176,27 +176,23 @@ def choose(
     return Choice(None, "none", counts)
 
 
-def _draw_root(new: list[Atom], roots: dict[str, str], rng: random.Random,
-               last_topic: str | None, exclude) -> list[Atom]:
-    """The new atoms of one root topic, drawn uniformly among the roots that have any.
+def _draw_topic(new: list[Atom], started: set[str], rng: random.Random,
+                exclude) -> list[Atom]:
+    """The new atoms of one topic, drawn from the common pool (Р49).
 
-    Uniform per root, not per atom: weighting by size would let one big topic take most
-    of the draws, which is the one-topic grind interleaving is meant to end. The root
-    just studied sits out while another is open; a root whose only atom is the one on
-    screen does too.
+    Weights: a topic not started yet — 1, whatever its size (it stands for reading its
+    text); a started topic — one per new atom. Weighting fresh topics by size would make
+    a session of many unread topics almost all reading and no practice; one ticket per
+    topic lets practice take over as topics open. A topic whose only atom is the one on
+    screen sits out.
     """
-    def root(atom: Atom) -> str:
-        topic = atom.topic_id or ""
-        return roots.get(topic, topic)
-
-    by_root: dict[str, list[Atom]] = {}
+    by_topic: dict[str, list[Atom]] = {}
     for atom in new:
-        by_root.setdefault(root(atom), []).append(atom)
-    names = sorted(r for r, atoms in by_root.items()
-                   if any(a.id not in exclude for a in atoms)) or sorted(by_root)
-    last_root = roots.get(last_topic, last_topic) if last_topic else None
-    names = [r for r in names if r != last_root] or names
-    return by_root[rng.choice(names)]
+        by_topic.setdefault(atom.topic_id or "", []).append(atom)
+    names = sorted(t for t, atoms in by_topic.items()
+                   if any(a.id not in exclude for a in atoms)) or sorted(by_topic)
+    weights = [len(by_topic[t]) if t in started else 1 for t in names]
+    return by_topic[rng.choices(names, weights=weights)[0]]
 
 
 def _spread(queue: list[Atom], last_passage: str | None, exclude) -> Atom:
@@ -326,28 +322,6 @@ class StudyPlanner:
             ).all()
         return {topic_id: float(position or 0.0) for topic_id, position in rows}
 
-    def roots(self, user_id: str) -> dict[str, str]:
-        """``{topic: its root}`` along ``part_of`` (child → parent), cycle-safe.
-
-        A topic with several parents takes the first one met, sorted, so the answer is
-        stable; a topic with no parent is left out (it is its own root).
-        """
-        with Session(self.engine) as session:
-            rows = session.exec(select(TopicEdge.from_topic_id, TopicEdge.to_topic_id).where(
-                TopicEdge.user_id == user_id, TopicEdge.kind == "part_of")).all()
-        parent: dict[str, str] = {}
-        for child, up in sorted(rows):
-            if child != up:
-                parent.setdefault(child, up)
-        out: dict[str, str] = {}
-        for topic in parent:
-            seen, node = {topic}, topic
-            while node in parent and parent[node] not in seen:
-                node = parent[node]
-                seen.add(node)
-            out[topic] = node
-        return out
-
     def daily_goal(self, user_id: str) -> int:
         """The owner's daily goal of new atoms; ``DAILY_NEW_ATOMS`` when unset."""
         from .models import User
@@ -397,7 +371,6 @@ class StudyPlanner:
         last = self.last_graded(user_id)
         last_passage = next((a.passage_id for a in everything if a.id == last), None)
         since = day_start(now, tz_offset_minutes)
-        last_topic = next((a.topic_id for a in everything if a.id == last), None)
         new_today = self.introduced_since(
             user_id, since, {a.id for a in everything if a.kind in LEARNABLE})
         reviewed_today = self.reviewed_since(user_id, since)
@@ -414,6 +387,5 @@ class StudyPlanner:
             exclude=exclude, topic_position=self.topic_positions(user_id),
             started_topics=started, blocked_topics=blocked,
             learn_ahead_seconds=self.settings.learn_ahead_minutes * 60,
-            roots=self.roots(user_id) if rng is not None else None, rng=rng,
-            last_topic=last_topic,
+            rng=rng,
         )

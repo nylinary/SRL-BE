@@ -26,10 +26,12 @@ the owner sees next is the job of `gitbook/study.py` (`POST /api/study/next`), f
    `DAILY_NEW_ATOMS` (10). It is a goal, not a cap (Р48): past it new atoms keep coming
    and the app shows "12 of 10". "A day" is the owner's calendar day: the client sends
    its UTC offset. An atom counts as introduced on the day of its first grade.
-3. **Which new atom.** In a session over everything (home's "Start") the **root topic is
-   drawn at random** among those with new atoms — uniformly per topic, and not the root
-   just studied when another is open (Р48: interleaving topics instead of grinding one).
-   The draw is seeded by the day's progress, so the same state gives the same card (home's
+3. **Which new atom.** In a session over everything (home's "Start") the topic is
+   **drawn from one common pool** (Р49): every topic not started yet counts 1 (it means
+   reading its text and its first atom), every new atom of a started topic counts 1. With
+   7 new atoms in the one open topic and 29 unopened topics, a new topic comes 29 times in
+   36; each opened topic adds its atoms, so practice takes over as topics open. A drawn
+   started topic gives its next atom in teaching order. The draw is seeded by the day's progress, so the same state gives the same card (home's
    "next topic" is what "Start" opens). Inside the drawn root, and in a session scoped to
    one topic, **teaching order:** a topic already started before a fresh one, then
    topic position, then passage order inside the topic, then card order. A topic whose
