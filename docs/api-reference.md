@@ -67,7 +67,7 @@ scoped to the caller: another owner's id answers `404`.
 
 | Method | Path | Auth | Notes |
 |--------|------|:---:|-------|
-| GET | `/api/sources` | 🔐 | Newest first → `{sources:[{id, kind, title, chars, created_at, run}]}`; `run` is the latest run or `null` |
+| GET | `/api/sources` | 🔐 | Newest first → `{sources:[{id, kind, title, chars, created_at, run, has_topics}]}`; `run` is the latest run or `null`; `has_topics` — the source already has passages (also without any run, e.g. seeded data) |
 | POST | `/api/sources` | 🔐 | `{title?, text}` → `201` source. `400` empty · `413` over 200 000 characters |
 | POST | `/api/extract` | 🔐 | Multipart `file` (PDF, TXT/MD, DOCX, PNG/JPEG/WEBP/HEIC… image) → `{title, text, kind, ocr, chars}`. Stores nothing: the client creates the source from the text. `400` unreadable/unsupported · `413` over 20 MB. See [extraction.md](extraction.md) |
 | POST | `/api/extract/url` | 🔐 | `{url}` of a Google Docs document shared to anyone with the link → same shape, `kind='gdoc'`. `400` with a sharing hint otherwise |

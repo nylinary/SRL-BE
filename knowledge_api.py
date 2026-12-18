@@ -136,6 +136,11 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
             "finished_at": job.finished_at or None,
         }
 
+    def _has_passages(source) -> bool:
+        with Session(engine) as session:
+            return session.exec(select(Passage.id).where(
+                Passage.user_id == source.user_id, Passage.source_id == source.id).limit(1)).first() is not None
+
     def source_out(source, *, with_text: bool = False) -> dict:
         latest = jobs.runs(source.user_id, source_id=source.id, limit=1)
         out = {
@@ -145,6 +150,8 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
             "chars": len(source.text or ""),
             "created_at": source.created_at,
             "run": run_out(latest[0]) if latest else None,
+            # Topics can come without any run (seeded dev data): the client shows "done" then.
+            "has_topics": bool(latest and latest[0].status == "done") or _has_passages(source),
         }
         if with_text:
             out["text"] = source.text
