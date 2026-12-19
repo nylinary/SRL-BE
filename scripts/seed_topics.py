@@ -5,6 +5,9 @@
 
 The JSON holds ``topics`` (a tree: title, cards as [question, answer] in Markdown,
 children) and ``renames`` ({old title: new title} for the account's existing topics).
+A top-level node with ``"parent": "<existing topic title>"`` adds its ``children`` under
+that topic of the account (and its source) instead of creating a new root; a child whose
+title the account already has is skipped.
 Each root becomes a source; each topic gets one passage, a fact per card and an atomic
 card per fact, the way the pipeline would leave them. A root whose title the account
 already has is skipped, so running it twice adds nothing.
@@ -116,6 +119,18 @@ def main(email: str, data: dict) -> None:
         return made
 
     for root in data.get("topics", []):
+        if root.get("parent"):
+            parent = topics.by_title(uid, root["parent"])
+            if parent is None:
+                print(f"skipped (no parent topic): {root['parent']}")
+                continue
+            for child in root.get("children", []):
+                if topics.by_title(uid, child["title"]):
+                    print(f"skipped (exists): {child['title']}")
+                    continue
+                print(f"added under {root['parent']}: {child['title']} — "
+                      f"{add(child, parent.source_id, parent.id)} cards")
+            continue
         if topics.by_title(uid, root["title"]):
             print(f"skipped (exists): {root['title']}")
             continue
