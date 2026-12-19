@@ -458,6 +458,9 @@ store.record(USER, old_card, 3, now=datetime.fromtimestamp(since - 86400, tz=tim
 store.record(USER, old_card, 3)
 check("a card learnt before today and graded again is one of today's reviews",
       planner.reviewed_since(USER, since) == before + 1)
+check("…counted in a scope that holds the card, not in one without it (home's topic picker)",
+      planner.reviewed_since(USER, since, {old_card}) == 1
+      and planner.reviewed_since(USER, since, {"elsewhere"}) == 0)
 
 print()
 if failures:

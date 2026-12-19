@@ -144,7 +144,7 @@ what the weight was made of: `{shared, shared_facts, cosine, llm, reason, weight
   topic}` — `fact` and `passage` are what the atom was cut from, for after the answer.
 - `intro` is set when `card` is the first atom of a topic nobody has started:
   `{topic_id, title, scope, passages[]}` — show it before the card.
-- `counts`: `{due, new_available, new_today, new_limit, new_left, reviewed_today, next_due_at}`. `new_limit` is the owner's **daily goal** of new cards (Р48: not a cap — new cards keep coming past it), `new_left` = what is left to the goal (0 once met). `reviewed_today` = cards learnt before today and graded again today (the home ring fills with it while reviews are left).
+- `counts`: `{due, new_available, new_today, new_limit, new_left, reviewed_today, next_due_at}`. `new_limit` is the owner's **daily goal** of new cards (Р48: not a cap — new cards keep coming past it), `new_left` = what is left to the goal (0 once met). `reviewed_today` = cards learnt before today and graded again today (the home ring fills with it while reviews are left). With `topic_id`, `due`, `new_available` and `reviewed_today` count only the scope; `new_today`/`new_left` stay the whole day's (one daily goal).
 - A synthesis `card` (`kind:"synthesis"`) also has `checklist: [{point_id, label,
   has_live_atom}]` — the points to grade.
 - A bridge `card` (`kind:"bridge"`) also has `bridge: {edge_id, weight, topics:[{id,

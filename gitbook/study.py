@@ -293,10 +293,12 @@ class StudyPlanner:
             ).all()
         return sum(1 for card_id in rows if card_id in atom_ids)
 
-    def reviewed_since(self, user_id: str, since: float) -> int:
+    def reviewed_since(self, user_id: str, since: float,
+                       card_ids: set[str] | None = None) -> int:
         """Cards learnt before ``since`` and graded again after it — today's reviews.
 
         The home ring fills with it while reviews are left (``due`` counts down).
+        ``card_ids`` limits it to those cards (a topic-scoped session, home's topic picker).
         """
         with Session(self.engine) as session:
             rows = session.exec(
@@ -306,6 +308,8 @@ class StudyPlanner:
                 .having(func.min(Review.reviewed_at) < since)
                 .having(func.max(Review.reviewed_at) >= since)
             ).all()
+        if card_ids is not None:
+            return sum(1 for card_id in rows if card_id in card_ids)
         return len(rows)
 
     def last_graded(self, user_id: str) -> str | None:
@@ -373,7 +377,10 @@ class StudyPlanner:
         since = day_start(now, tz_offset_minutes)
         new_today = self.introduced_since(
             user_id, since, {a.id for a in everything if a.kind in LEARNABLE})
-        reviewed_today = self.reviewed_since(user_id, since)
+        # Reviews done today in the scope, so a topic's ring and "due" row add up; the daily
+        # goal of new atoms stays one for the whole day (``new_today`` is not scoped).
+        reviewed_today = self.reviewed_since(
+            user_id, since, None if scope is None else {a.id for a in pool})
         # Interleaving only over everything; a topic's own session keeps teaching order.
         # Seeded by the day's progress, not the clock, so the same state draws the same
         # card: home's "next topic" is the card "Start" opens, and it moves on with a grade.
