@@ -22,7 +22,9 @@ LANGUAGE_RULE = (
     "Do not translate technical terms that the source leaves in English. "
     "In Markdown text, put inline code in backticks even where the source did not: "
     "identifiers, expressions and calls (`d.get('x', default)`, `d['x']`, `__call__`), "
-    "exception and class names used as code (`KeyError`)."
+    "exception and class names used as code (`KeyError`), SQL (`ORDER BY`, "
+    "`LIKE '%кот%'`), operators (`=`, `<`), shell commands (`git rebase main`). "
+    "Product names (PostgreSQL, Python) are not code."
 )
 
 # docs/REWORK.md § 6.1. The whole point of the rework: one card, one fact.

@@ -1,12 +1,17 @@
 """Add ready-made topics with cards to one account, without the LLM pipeline (dev data).
 
     python scripts/seed_topics.py <email> scripts/demo_topics.json
+    python scripts/seed_topics.py <email> scripts/demo_topics.json --fix-passages
 
 The JSON holds ``topics`` (a tree: title, cards as [question, answer] in Markdown,
 children) and ``renames`` ({old title: new title} for the account's existing topics).
 Each root becomes a source; each topic gets one passage, a fact per card and an atomic
 card per fact, the way the pipeline would leave them. A root whose title the account
 already has is skipped, so running it twice adds nothing.
+
+Passages keep the cards' Markdown, backticks included, so code shows as code in the
+topic's intro. ``--fix-passages`` repairs passages seeded before that (their backticks
+were stripped): a passage whose text equals the stripped version gets the real one.
 """
 
 from __future__ import annotations
@@ -29,6 +34,37 @@ from gitbook.models import Card, User, make_engine  # noqa: E402
 
 def _strip(md: str) -> str:
     return md.replace("`", "")
+
+
+def fix_passages(email: str, data: dict) -> None:
+    """Put the backticks back into passages seeded with them stripped."""
+    from gitbook.knowledge import Passage
+    engine = make_engine(os.environ["DATABASE_URL"])
+    fixed = 0
+    with Session(engine) as session:
+        user = session.exec(select(User).where(User.email == email)).first()
+        if user is None:
+            sys.exit(f"no user {email}")
+
+        def walk(node: dict) -> None:
+            nonlocal fixed
+            if node.get("cards"):
+                text = "\n\n".join(f"{q}\n{a}" for q, a in node["cards"])
+                for topic in session.exec(select(Topic).where(
+                        Topic.user_id == user.id, Topic.title == node["title"])):
+                    for passage in session.exec(select(Passage).where(
+                            Passage.topic_id == topic.id, Passage.text == _strip(text))):
+                        if passage.text != text:
+                            passage.text = text
+                            session.add(passage)
+                            fixed += 1
+            for child in node.get("children", []):
+                walk(child)
+
+        for node in data.get("topics", []):
+            walk(node)
+        session.commit()
+    print(f"passages fixed: {fixed}")
 
 
 def main(email: str, data: dict) -> None:
@@ -64,7 +100,7 @@ def main(email: str, data: dict) -> None:
         made = 0
         if node.get("cards"):
             text = "\n\n".join(f"{q}\n{a}" for q, a in node["cards"])
-            passage = passages.create(uid, topic_id=topic.id, text=_strip(text),
+            passage = passages.create(uid, topic_id=topic.id, text=text,
                                       source_id=source_id, position=0.0)
             for q, a in node["cards"]:
                 fact = facts.create(uid, statement=_strip(a), topic_ids=[topic.id],
@@ -89,4 +125,5 @@ def main(email: str, data: dict) -> None:
 
 if __name__ == "__main__":
     with open(sys.argv[2], encoding="utf-8") as f:
-        main(sys.argv[1], json.load(f))
+        payload = json.load(f)
+    (fix_passages if "--fix-passages" in sys.argv[3:] else main)(sys.argv[1], payload)
