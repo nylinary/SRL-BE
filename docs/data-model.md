@@ -76,7 +76,10 @@ One row per card = its FSRS scheduling state. `question_id` (PK) = the card id.
 
 ### `reviews`
 Append-only grade log: `id` (PK), **`user_id`**, `question_id`, `rating` (1–4),
-`reviewed_at`, `source` (indexed, default `direct`). Feeds stats and the optimizer.
+`reviewed_at`, `source` (indexed, default `direct`), `due_after` and `stability_after`
+(the card's due epoch and FSRS stability right after this grade, so a card's history shows
+the interval every grade set; NULL on rows older than revision `7c2e4f1a9b30`). Feeds
+stats and the optimizer.
 
 `source` is `direct` | `from_synthesis` | `from_probe`. The optimizer must be able to drop
 grades the owner did not give directly: a rating derived from a synthesis checklist, or

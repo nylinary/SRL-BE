@@ -321,7 +321,8 @@ class ReviewStore:
 
             session.add(Review(user_id=user_id, question_id=question_id,
                                rating=rating, reviewed_at=now.timestamp(),
-                               source=source))
+                               source=source, due_after=p.due,
+                               stability_after=card.stability))
             result = _to_dict(p, scheduler, now)
             session.commit()
             return result

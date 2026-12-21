@@ -175,6 +175,12 @@ class Review(SQLModel, table=True):
     # owner did not give directly: a rating derived from a synthesis checklist, or from
     # the probe shown after a structural miss, is not an independent recall event.
     source: str = Field(default="direct", index=True)  # direct|from_synthesis|from_probe
+    # What this grade scheduled: the card's next due time and FSRS stability right
+    # after it. Without them "I graded it Easy for 4 days and it came back tomorrow"
+    # can only be answered by replaying FSRS, and fuzz makes that replay approximate.
+    # NULL on rows written before the columns existed.
+    due_after: float | None = Field(default=None)
+    stability_after: float | None = Field(default=None)
 
 
 class FsrsParams(SQLModel, table=True):

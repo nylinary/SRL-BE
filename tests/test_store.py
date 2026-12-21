@@ -152,6 +152,20 @@ check("avg is the running mean", p2["avg_score"] == 3.5, str(p2["avg_score"]))
 check("last_score follows the latest grade", p2["last_score"] == 4, str(p2["last_score"]))
 check("meta persists without re-sending", p2["theme"] == "БД", p2["theme"])
 
+from sqlmodel import Session, select  # noqa: E402
+from gitbook.models import Review  # noqa: E402
+
+with Session(store.engine) as session:
+    log = session.exec(select(Review).where(Review.user_id == USER, Review.question_id == "qX")
+                       .order_by(Review.reviewed_at)).all()
+check("each review row keeps the due it scheduled",
+      [r.due_after for r in log] == [p1["next_due"], p2["next_due"]],
+      str([r.due_after for r in log]))
+check("each review row keeps the stability after it",
+      all(r.stability_after and r.stability_after > 0 for r in log)
+      and log[1].stability_after > log[0].stability_after,
+      str([r.stability_after for r in log]))
+
 grade(store, "qY", 2, NOW, question_text="Redis?")
 ids = {row["question_id"] for row in store.stats(USER, NOW)}
 check("stats list exactly the graded cards", ids == recorded, f"{ids} vs {recorded}")
