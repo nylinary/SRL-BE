@@ -10,11 +10,12 @@ outcome        what happens to the point's atoms       what it adds to the synth
 =============  ======================================  ===================================
 good           nothing                                 1
 weak           ``Hard``, ``source=from_synthesis``     0.5
-no_answer      ``Again``, ``source=from_synthesis``    0
-no_structure   not now: the atom's own question is     0, and the point's ``miss_streak``
-               shown as a probe. Answered → nothing;   grows by one
+no_answer      not now: the atom's own question is     0
+               shown as a probe. Answered → nothing;
                not answered → ``Again``,
-               ``source=from_probe``
+               ``source=from_probe`` (Р50)
+no_structure   the same probe as ``no_answer``         0, and the point's ``miss_streak``
+                                                       grows by one
 =============  ======================================  ===================================
 
 The synthesis itself: ``score = (good + 0.5·weak) / points``. A full score is ``Good``
@@ -53,9 +54,14 @@ from .knowledge import CardPoint, PointEvent, Topic, TopicEdge
 from .models import Card
 
 OUTCOMES = ("good", "weak", "no_answer", "no_structure")
-# What a checklist outcome does to the point's atoms, at once. ``no_structure`` is absent
-# on purpose: it waits for the probe.
-ATOM_RATING = {"weak": 2, "no_answer": 1}
+# What a checklist outcome does to the point's atoms, at once. ``no_answer`` and
+# ``no_structure`` are absent on purpose: they wait for the probe.
+ATOM_RATING = {"weak": 2}
+# Outcomes that probe the point's atom instead of grading it at once. ``no_answer`` was
+# a straight ``Again`` until Р50: a point not put into words inside a big answer is not
+# proof the small card is forgotten, and the instant reset sent well-known atoms back
+# every day (the owner's ``__wrapped__`` card, 2026-12-21).
+PROBED = ("no_answer", "no_structure")
 AGAIN, HARD, GOOD, EASY = 1, 2, 3, 4
 REVIEW_STATE = 2   # fsrs.State.Review
 
@@ -301,8 +307,9 @@ class SynthesisService:
                                       source="from_synthesis")
                     graded.append({"card_id": atom.id, "rating": ATOM_RATING[outcome]})
             probe = None
-            if outcome == "no_structure" and fact_atoms:
-                probe = {"event_id": event_ids[point.id], "card_id": fact_atoms[0].id}
+            if outcome in PROBED and fact_atoms:
+                probe = {"event_id": event_ids[point.id], "card_id": fact_atoms[0].id,
+                         "outcome": outcome}
             results.append({"point_id": point.id, "label": point.label,
                             "outcome": outcome, "atoms_graded": graded, "probe": probe,
                             "has_live_atom": bool(fact_atoms)})
@@ -318,14 +325,14 @@ class SynthesisService:
 
     def probe(self, user_id: str, event_id: int, passed: bool, *,
               now: float | None = None) -> dict:
-        """The answer to "and this one, do you remember it?" after a ``no_structure``."""
+        """The answer to "and this one, do you remember it?" after a probed miss."""
         now = _now() if now is None else now
         with Session(self.engine) as session:
             event = session.get(PointEvent, event_id)
             if event is None or event.user_id != user_id:
                 raise SynthesisError("checklist event not found", 404)
-            if event.outcome != "no_structure":
-                raise SynthesisError("only a 'forgot the point exists' outcome is probed", 409)
+            if event.outcome not in PROBED:
+                raise SynthesisError("only a missed point is probed", 409)
             if event.probe_passed is not None:
                 raise SynthesisError("this probe is already answered", 409)
             point = session.get(CardPoint, event.point_id)

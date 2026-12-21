@@ -68,7 +68,7 @@ topic and is graded **point by point**, one of four outcomes per point of its ch
 |---|---|---|
 | `good` — told it well | nothing | 1 |
 | `weak` — told it badly | `Hard`, `source=from_synthesis` | 0.5 |
-| `no_answer` — knew the point, not the answer | `Again`, `source=from_synthesis` | 0 |
+| `no_answer` — knew the point, not the answer | not now: the same **probe** as `no_structure` (Р50). Answered → nothing; not answered → `Again`, `source=from_probe` | 0 |
 | `no_structure` — forgot the point exists | not now: the atom's own question is shown as a **probe**. Answered → nothing; not answered → `Again`, `source=from_probe` | 0, and the point's `miss_streak` + 1 |
 
 - A point's atoms are **every** live atomic card of its fact; a derived grade goes to all

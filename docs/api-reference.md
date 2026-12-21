@@ -130,7 +130,7 @@ what the weight was made of: `{shared, shared_facts, cosine, llm, reason, weight
 |--------|------|:---:|-------|
 | POST | `/api/study/next` | 🔐 | Body `{topic_id?, exclude[], tz_offset_minutes}` → `{reason, card, intro, counts}`. Grade an atom, list, toc or bridge card with `POST /api/reviews` (a bridge still locked → `409`), a synthesis card with the endpoint below |
 | POST | `/api/study/synthesis/{card_id}/grade` | 🔐 | Body `{outcomes:[{point_id, outcome}], easy?}` — every point exactly once, `outcome` ∈ `good`·`weak`·`no_answer`·`no_structure`. → `{card_id, rating, score, progress, points[], toc}`. `400` incomplete/unknown · `404` not a synthesis card of yours · `409` still locked |
-| POST | `/api/study/probe/{event_id}` | 🔐 | Body `{passed}` — the answer to a probe → `{event_id, passed, atoms_graded[]}`. `409` if that event is not `no_structure` or is already answered |
+| POST | `/api/study/probe/{event_id}` | 🔐 | Body `{passed}` — the answer to a probe → `{event_id, passed, atoms_graded[]}`. `409` if that event is not `no_answer`/`no_structure` or is already answered. Each probe in the grade response carries `outcome` (which miss it follows) |
 
 - `topic_id` limits the pool to that topic **and its subtopics** (`part_of`, cycle-safe);
   a bridge card is in when **either** of its topics is. `404` if unknown.

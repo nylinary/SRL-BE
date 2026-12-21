@@ -235,7 +235,12 @@ by = {p["point_id"]: p for p in result["points"]}
 check("good → the atom is untouched", reviews_of(a1.id) == [])
 check("weak → Hard on every atom of the fact, from_synthesis",
       reviews_of(b1.id) == [(2, "from_synthesis")] and reviews_of(b2.id) == [(2, "from_synthesis")])
-check("no_answer → Again, from_synthesis", reviews_of(c1.id) == [(1, "from_synthesis")])
+check("no_answer → not graded at once (Р50)", reviews_of(c1.id) == [])
+check("…but probed, like no_structure", by[PC]["probe"]
+      and by[PC]["probe"]["card_id"] == c1.id and by[PC]["probe"]["outcome"] == N)
+check("no_answer does not grow the streak", point_of(PC).miss_streak == 0)
+service.probe(USER, by[PC]["probe"]["event_id"], True)
+check("no_answer probe answered → the atom stays untouched", reviews_of(c1.id) == [])
 check("no_structure without an atom → no probe (Р24)", by[PD]["probe"] is None
       and not by[PD]["has_live_atom"])
 check("…but the streak still grows", point_of(PD).miss_streak == 1)
@@ -252,7 +257,8 @@ check("last_outcome is denormalised", point_of(PB).last_outcome == W)
 print("the probe after 'forgot the point exists'")
 result = service.grade(USER, synth.id, {PA: S, PB: G, PC: G, PD: G}, now=NOW + 60)
 probe = {p["point_id"]: p for p in result["points"]}[PA]["probe"]
-check("no_structure with an atom → a probe of that atom", probe and probe["card_id"] == a1.id)
+check("no_structure with an atom → a probe of that atom", probe and probe["card_id"] == a1.id
+      and probe["outcome"] == S)
 check("…and the atom is not graded yet", reviews_of(a1.id) == [])
 check("another outcome resets a streak", point_of(PD).miss_streak == 0)
 check("one miss of four → Hard", result["rating"] == 2)
@@ -275,9 +281,9 @@ check("probe_passed is logged", flags == [True, False])
 good_event = next(e.id for e in events if e.outcome == G)
 try:
     service.probe(USER, good_event, True)
-    check("only a no_structure outcome is probed", False)
+    check("only a missed point is probed", False)
 except SynthesisError as error:
-    check("only a no_structure outcome is probed", error.status == 409)
+    check("only a missed point is probed", error.status == 409)
 
 print("refusals")
 for label, outcomes in [("a missing point", {PA: G, PB: G, PC: G}),

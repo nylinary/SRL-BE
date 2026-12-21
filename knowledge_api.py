@@ -17,8 +17,8 @@ What the shapes follow (§ 6 of the journal), so a reader does not have to infer
 - an **atom** is graded with the ordinary ``POST /api/reviews`` (1–4, FSRS). What is
   new here is only *which* atom comes next — ``POST /api/study/next``;
 - a **synthesis** card is never graded 1–4 by hand: its checklist is
-  (``POST /api/study/synthesis/{id}/grade``, four outcomes per point), and a "forgot the
-  point exists" outcome is followed by a probe of the atom
+  (``POST /api/study/synthesis/{id}/grade``, four outcomes per point), and a missed
+  point (``no_answer`` or ``no_structure``) is followed by a probe of the atom
   (``POST /api/study/probe/{event_id}``). The mechanics are ``gitbook/synthesis.py``;
 - the **graph** (stage 5) is topics as nodes with a live ``progress`` (mean
   retrievability, rolled up through subtopics) and weighted edges
@@ -703,8 +703,9 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
         """Grade a synthesis card by its checklist — every point, one outcome each.
 
         Returns the synthesis card's own grade and new progress, what each outcome did
-        to the point's atoms, the **probes** to show now (a ``no_structure`` point with
-        an atom: show ``probe.card``, then post the answer to ``/api/study/probe``), and
+        to the point's atoms, the **probes** to show now (a ``no_answer`` or
+        ``no_structure`` point with an atom, Р50: show ``probe.card``, then post the
+        answer to ``/api/study/probe``), and
         the toc card if a point has just been forgotten ``TOC_MISS_STREAK`` times running.
         """
         outcomes: dict[str, str] = {}
