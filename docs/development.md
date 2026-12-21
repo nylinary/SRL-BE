@@ -89,10 +89,15 @@ schema on import.
   [authentication.md](authentication.md).
 - **Give an account demo topics without the LLM** → `python scripts/seed_topics.py <email>
   scripts/demo_topics.json` with `DATABASE_URL` set. Topics, a passage, a fact per card and
-  atomic cards, as the pipeline would leave them; roots the account already has are
-  skipped; `renames` in the JSON retitles existing topics; a top-level node with
-  `"parent": "<topic title>"` adds its children under that existing topic. The owner's
-  old SRL cards, rewritten as topics, are `scripts/legacy_topics.json`. On Railway dev the repo is not
+  atomic cards, as the pipeline would leave them; a root the account already has gets its
+  children added under it (children it already has are skipped); `renames` in the JSON
+  retitles existing topics; a top-level node with `"parent": "<topic title>"` adds its
+  children under that existing topic; a node's `text` becomes the topic's intro verbatim.
+  `-` reads the JSON from stdin (for data that must not go into this public repo);
+  `--replace OLD.json` first deletes the topics an earlier seed made from `OLD.json` with
+  their facts, cards and progress (reviews stay); `--dry-run` only prints the plan. The
+  owner's old SRL cards: first pass `scripts/legacy_topics.json` (compressed, replaced on
+  2026-12-21 by the full version, which is kept outside the repo). On Railway dev the repo is not
   on disk until deployed, so pipe it: `railway ssh --service SRL-BE --environment dev --
   sh -c 'cd /app && .venv/bin/python -' < script.py`.
 
