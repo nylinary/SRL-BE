@@ -16,6 +16,7 @@ place that understands that schema:
 from __future__ import annotations
 
 import html as _html
+import re
 import time
 import uuid
 
@@ -418,11 +419,51 @@ def _rejoin_lists(blocks: list) -> list:
     return out
 
 
+# An escape, a code span, or a run of asterisks: what matters when pairing ``**``.
+_BOLD_SCAN = re.compile(r"\\.|(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)|(\*+)", re.S)
+
+
+def _tidy_bold(text: str) -> str:
+    """``**Генератор с **`x` `` → ``**Генератор с** `x` ``: spaces go outside the bold.
+
+    GitBook writes bold with the space inside the markers. CommonMark does not accept
+    a marker next to a space on its inner side, so the asterisks stayed in the text, or
+    paired with the wrong neighbour. Markers are paired in order, skipping code; text
+    where they do not pair up (``**kwargs``) is left as it is.
+    """
+    marks = []
+    for m in _BOLD_SCAN.finditer(text):
+        if m.group(2) != "**":
+            continue
+        before, after = text[:m.start()][-1:], text[m.end():][:1]
+        if (not before or before.isspace()) and (not after or after.isspace()):
+            continue   # "2 ** 3" is an operator
+        marks.append(m.start())
+    if len(marks) % 2:
+        return text
+    out, at = [], 0
+    for start, end in zip(marks[::2], marks[1::2]):
+        inner = text[start + 2:end]
+        core = inner.strip()
+        if not core or (inner[-1].isspace() and re.match(r"[a-z_]", text[end + 2:])):
+            return text   # nothing inside, or "**kwargs и **opts"
+        lead = inner[:len(inner) - len(inner.lstrip())]
+        trail = inner[len(inner.rstrip()):]
+        out += [text[at:start], lead, "**", core, "**", trail]
+        at = end + 2
+    return "".join(out) + text[at:]
+
+
 def markdown_to_doc(markdown: str) -> dict:
     """Best-effort Markdown → ProseMirror JSON, used only by the GitBook importer."""
     import mistune
 
-    tokens = mistune.create_markdown(renderer=None)(markdown or "")
+    class Inline(mistune.InlineParser):
+        def parse(self, state):
+            state.src = _tidy_bold(state.src)
+            return super().parse(state)
+
+    tokens = mistune.Markdown(renderer=None, inline=Inline())(markdown or "")
     content = _blocks_to_pm(tokens)
     return {"type": "doc", "content": content or []}
 

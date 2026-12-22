@@ -10,7 +10,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from content import (  # noqa: E402
+from content import (
+    _tidy_bold,  # noqa: E402
     doc_to_markdown, doc_to_text, html_to_doc, markdown_to_doc, render_doc, text_to_doc,
 )
 from gitbook.render import render_answer, render_inline  # noqa: E402
@@ -185,6 +186,26 @@ check("a number with a full stop is text, not an empty list",
 nested = markdown_to_doc("- a\n  - b\n    - c\n- d")
 check("nested lists keep their depth", markdown_to_doc(doc_to_markdown(nested)) == nested,
       doc_to_markdown(nested))
+
+print("\nbold with a space inside the markers (GitBook)")
+
+
+def bold(md):
+    return render_doc(markdown_to_doc(md))
+
+
+check("closing marker after a space", bold("**Генератор с **`@x` — по флагу") ==
+      "<p><strong>Генератор с</strong> <code>@x</code> — по флагу</p>", bold("**Генератор с **`@x` — по флагу"))
+check("opening marker before a space", bold("`rows`** (оценка) против **`actual`** (факт).** Да") ==
+      "<p><code>rows</code> <strong>(оценка) против</strong> <code>actual</code> <strong>(факт).</strong> Да</p>",
+      bold("`rows`** (оценка) против **`actual`** (факт).** Да"))
+check("markers pair in order", bold("контракт: **если **`a == b`**, то **`c`") ==
+      "<p>контракт: <strong>если</strong> <code>a == b</code><strong>, то</strong> <code>c</code></p>",
+      bold("контракт: **если **`a == b`**, то **`c`"))
+for same in ("**a** и **b**", "**Декоратор с `if`**", "f(*args, **kwargs)", "**kwargs и **opts", "2 ** 3 ** 4",
+             "`**a **`b", "SELECT *", "***x***"):
+    check(f"left alone: {same}", _tidy_bold(same) == same, _tidy_bold(same))
+check("code blocks are not touched", "**a **b" in bold("```\n**a **b\n```"))
 
 print()
 if failures:

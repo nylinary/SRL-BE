@@ -88,6 +88,9 @@ next numbered list starts exactly where the previous one stopped (2, code, 3), e
 between them joins the previous list's last item. A list that starts over from 1 stays
 separate, and a list that starts at another number keeps it as `attrs.start`.
 
+Bold is repaired the same way: `**text **` (GitBook's habit) becomes `**text** `, because
+Markdown shows the asterisks when a space sits inside the markers.
+
 ## Step 7b: lists of details (Р27)
 
 Step 6 declines, on purpose, to card a fact that is one item of a list — "what does
