@@ -24,7 +24,12 @@ LANGUAGE_RULE = (
     "identifiers, expressions and calls (`d.get('x', default)`, `d['x']`, `__call__`), "
     "exception and class names used as code (`KeyError`), SQL (`ORDER BY`, "
     "`LIKE '%кот%'`), operators (`=`, `<`), shell commands (`git rebase main`). "
-    "Product names (PostgreSQL, Python) are not code."
+    "Product names (PostgreSQL, Python) are not code. "
+    "A code block, paragraph or sub-list that belongs to a list item is indented under "
+    "it, to where the item's text starts (three spaces for `1. `), its ``` fences "
+    "included, and the numbering goes on after it: 1, 2, 3. Indent it so even when the "
+    "source does not: unindented, it ends the list and the next item is numbered from 1 "
+    "again."
 )
 
 # docs/REWORK.md § 6.1. The whole point of the rework: one card, one fact.

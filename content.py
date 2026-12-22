@@ -44,6 +44,12 @@ def _node_text(node: dict) -> str:
     return "".join(_node_text(child) for child in node.get("content", []))
 
 
+def _list_start(node: dict) -> int:
+    """The first number of an ``orderedList`` (TipTap's ``start`` attr, 1 when absent)."""
+    start = (node.get("attrs") or {}).get("start")
+    return 1 if start is None else int(start)
+
+
 def _render_text(node: dict) -> str:
     text = _html.escape(node.get("text", ""))
     for mark in node.get("marks", []):
@@ -85,7 +91,8 @@ def _render_node(node: dict) -> str:
     if kind == "bulletList":
         return f"<ul>{children}</ul>"
     if kind == "orderedList":
-        return f"<ol>{children}</ol>"
+        start = _list_start(node)
+        return f'<ol start="{start}">{children}</ol>' if start != 1 else f"<ol>{children}</ol>"
     if kind == "listItem":
         return f"<li>{children}</li>"
     if kind == "blockquote":
@@ -237,17 +244,25 @@ def doc_to_markdown(doc: dict | None) -> str:
                 inner += block(child, depth)
             return ["> " + line if line else ">" for line in inner]
         if kind in ("bulletList", "orderedList"):
+            # An item's blocks are indented to the width of its own marker ("1. " is three
+            # columns): less than that and Markdown closes the list at a code block, and
+            # the next item starts a new one. Code keeps its own indentation and newlines.
             lines = []
-            for index, item in enumerate(children, start=1):
+            for index, item in enumerate(children, start=_list_start(node)):
                 marker = "- " if kind == "bulletList" else f"{index}. "
                 item_lines = []
                 for child in item.get("content") or []:
-                    item_lines += block(child, depth + 1)
-                item_lines = [line.strip() for line in item_lines if line.strip()]
-                if not item_lines:
+                    rendered = "\n".join(block(child)).split("\n")
+                    if child.get("type") != "codeBlock":
+                        rendered = [line for line in rendered if line.strip()]
+                    elif not item_lines:
+                        rendered = [""] + rendered
+                    item_lines += rendered
+                if not any(line.strip() for line in item_lines):
                     continue
-                lines.append(pad + marker + item_lines[0])
-                lines += [pad + "  " + line for line in item_lines[1:]]
+                lines.append((pad + marker + item_lines[0]).rstrip())
+                lines += [pad + " " * len(marker) + line if line.strip() else ""
+                          for line in item_lines[1:]]
             return lines
         if kind == "table":
             return _table_markdown(children, inline)
@@ -345,7 +360,15 @@ def _block_token_to_pm(tok: dict) -> dict | None:
         items = []
         for item in tok.get("children", []):
             items.append({"type": "listItem", "content": _blocks_to_pm(item.get("children", []))})
-        return {"type": list_type, "content": items}
+        start = tok.get("attrs", {}).get("start", 1)
+        if list_type == "orderedList" and len(items) == 1 and not items[0]["content"]:
+            # An answer that is just a number, "443.", is a sentence, not an empty list.
+            return {"type": "paragraph", "content": [
+                {"type": "text", "text": f"{start}{tok.get('bullet', '.')}"}]}
+        node = {"type": list_type, "content": items}
+        if list_type == "orderedList" and start != 1:
+            node["attrs"] = {"start": start}
+        return node
     if kind == "thematic_break":
         return {"type": "horizontalRule"}
     if kind in ("blank_line", "block_html"):
@@ -361,6 +384,37 @@ def _blocks_to_pm(tokens: list) -> list:
         node = _block_token_to_pm(tok)
         if node:
             out.append(node)
+    return _rejoin_lists(out)
+
+
+# What may stand between two items of one numbered list; a heading or a rule ends it.
+_ITEM_BODY_TYPES = {"paragraph", "codeBlock", "blockquote", "bulletList"}
+
+
+def _rejoin_lists(blocks: list) -> list:
+    """Put blocks that cut a numbered list in two back into the item they follow.
+
+    Markdown closes a list at a code block that is not indented under its item, so
+    "2. … / ```code``` / 3. …" parses as a list, a code block and another list. The
+    author's numbers show it is one list: when the next one starts exactly where the
+    previous stopped, what is between them belongs to the previous one's last item.
+    """
+    out: list = []
+    current = None   # index in ``out`` of the numbered list that may still continue
+    for node in blocks:
+        kind = node["type"]
+        if kind == "orderedList":
+            if current is not None and out[current]["content"]:
+                items = out[current]["content"]
+                if _list_start(node) == _list_start(out[current]) + len(items):
+                    items[-1]["content"].extend(out[current + 1:])
+                    items.extend(node["content"])
+                    del out[current + 1:]
+                    continue
+            current = len(out)
+        elif kind not in _ITEM_BODY_TYPES:
+            current = None
+        out.append(node)
     return out
 
 
@@ -469,7 +523,11 @@ def _html_block_node(node) -> dict | None:
         for li in node.find_all("li", recursive=False):
             body = _html_blocks(li) or [{"type": "paragraph"}]
             items.append({"type": "listItem", "content": body})
-        return {"type": "orderedList" if name == "ol" else "bulletList", "content": items}
+        block = {"type": "orderedList" if name == "ol" else "bulletList", "content": items}
+        start = str(node.get("start") or "")
+        if name == "ol" and start.isdigit() and start != "1":
+            block["attrs"] = {"start": int(start)}
+        return block
     if name == "pre":
         code = node.find("code")
         text = (code or node).get_text()

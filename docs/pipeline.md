@@ -79,6 +79,15 @@ checks (`JobRepository.has_done`) cannot mistake one for the other.
 > The CLI `run` does not go through the queue. Running it on a source the worker is
 > processing at the same moment is the race the one-run rule prevents — don't.
 
+## Lists with code inside
+
+A code block (or paragraph, or sub-list) that belongs to a list item is written indented
+under the item, and numbering goes on after it; `LANGUAGE_RULE` asks every role for that.
+When the text comes unindented anyway, `content.markdown_to_doc` puts the block back: if the
+next numbered list starts exactly where the previous one stopped (2, code, 3), everything
+between them joins the previous list's last item. A list that starts over from 1 stays
+separate, and a list that starts at another number keeps it as `attrs.start`.
+
 ## Step 7b: lists of details (Р27)
 
 Step 6 declines, on purpose, to card a fact that is one item of a list — "what does

@@ -152,6 +152,40 @@ check("a fenced block keeps its newlines",
       doc_to_markdown(markdown_to_doc("```python\ndef f():\n    pass\n```")),
       doc_to_markdown(markdown_to_doc("```python\ndef f():\n    pass\n```")))
 
+print("\na code block inside a numbered list")
+CUT = ("1. первый\n2. второй:\n```python\nfor a in x:\n    for b in x:\n\n        ...\n```\n"
+       "3. третий\n\nпосле")
+cut = markdown_to_doc(CUT)
+check("an unindented block stays in its item",
+      [n["type"] for n in cut["content"]] == ["orderedList", "paragraph"], str(cut))
+items = cut["content"][0]["content"]
+check("numbering goes on", len(items) == 3)
+check("the block is in the second item",
+      [n["type"] for n in items[1]["content"]] == ["paragraph", "codeBlock"])
+check("same doc as when it is indented", cut == markdown_to_doc(
+    "1. первый\n2. второй:\n   ```python\n   for a in x:\n       for b in x:\n\n           ...\n   ```\n"
+    "3. третий\n\nпосле"))
+check("survives doc -> markdown -> doc", markdown_to_doc(doc_to_markdown(cut)) == cut,
+      doc_to_markdown(cut))
+check("several blocks between items", len(markdown_to_doc(
+    "1. a\n\n```\nx\n```\n\ntext\n\n- p\n- q\n\n2. b\n\n```\ny\n```\n\n3. c")["content"][0]["content"]) == 3)
+again = markdown_to_doc("1. a\n2. b\n\n```\nx\n```\n\n1. c\n2. d")
+check("a list that starts over stays separate",
+      [n["type"] for n in again["content"]] == ["orderedList", "codeBlock", "orderedList"])
+check("a block after the last item stays outside", [n["type"] for n in markdown_to_doc(
+    "1. a\n2. b\n\n```\nx\n```\n\nend")["content"]] == ["orderedList", "codeBlock", "paragraph"])
+headed = markdown_to_doc("1. a\n\n## H\n\n2. b")
+check("a heading ends the list, the number is kept",
+      len(headed["content"]) == 3 and '<ol start="2">' in render_doc(headed), render_doc(headed))
+check("start survives html and markdown", html_to_doc(render_doc(headed)) == headed
+      and markdown_to_doc(doc_to_markdown(headed)) == headed, doc_to_markdown(headed))
+check("a number with a full stop is text, not an empty list",
+      markdown_to_doc("443.") == {"type": "doc", "content": [
+          {"type": "paragraph", "content": [{"type": "text", "text": "443."}]}]})
+nested = markdown_to_doc("- a\n  - b\n    - c\n- d")
+check("nested lists keep their depth", markdown_to_doc(doc_to_markdown(nested)) == nested,
+      doc_to_markdown(nested))
+
 print()
 if failures:
     print(f"{len(failures)} check(s) failed")
