@@ -31,6 +31,7 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from gitbook.history import FRAMES, pace  # noqa: E402
 from gitbook.graph import (  # noqa: E402
     DEFAULTS,
     descendants_map,
@@ -76,6 +77,24 @@ below = descendants_map(tree, ["root", "a", "b"])
 check("descendants of the root", below["root"] == {"a", "b", "a1"}, f"{below}")
 check("a cycle ends instead of hanging", below["a"] == {"a1", "root", "b"}, f"{below}")
 check("a leaf has none", below["b"] == set())
+
+print("the pace of the map's timeline")
+DAY = 86400.0
+check("nothing learnt, no timeline", pace([], 10.0) == [])
+one = pace([(5.0, 1)], 5.0)
+check("a single answer just now: dark until the last step",
+      [m.events for m in one] == [0] * FRAMES + [1], f"{one[:2]}…{one[-2:]}")
+# Ten topics in one evening, a break of 300 days, ten more in another evening.
+burst = [(i * 60.0, 1) for i in range(10)] + [(300 * DAY + i * 60.0, 1) for i in range(10)]
+line = pace(burst, 301 * DAY)
+check("time never runs back and ends now", len(line) == FRAMES + 1
+      and all(a.at <= b.at and a.events <= b.events for a, b in zip(line, line[1:]))
+      and line[-1] == (301 * DAY, 20) and line[0] == (0.0, 0))
+check("topics of one evening light one by one",
+      max(b.events - a.events for a, b in zip(line, line[1:])) == 1)
+pause = sum(1 for m in line if m.events == 10)
+check("a long break keeps its share of the track, no more", 0.35 < pause / FRAMES < 0.5,
+      f"{pause}")
 
 # ======================================================================== the database
 
@@ -454,6 +473,32 @@ check("GET /api/activity: thirty days, calendar, focus", act.status_code == 200
 check("…an unknown period → 400", http.get("/api/activity", params={"period": "x"}).status_code == 400)
 
 print()
+print("the map's timeline")
+with Session(engine) as session:
+    for row in session.exec(select(Progress)).all():
+        session.delete(row)
+    session.commit()
+service.invalidate(USER)
+check("empty while nothing is learnt", service.history(USER) == {"times": [], "topics": {}})
+THEN = datetime.fromtimestamp(NOW, tz=timezone.utc) - timedelta(days=30)
+for days, card, rating in ((0, a_async, 4), (10, a_uni, 4), (20, a_uni, 1), (29, a_async, 3)):
+    store.record(USER, card.id, rating, now=THEN + timedelta(days=days))
+hist = http.get("/api/graph/history").json()
+lines = hist["topics"]
+live = {n["id"]: n["progress"] for n in http.get("/api/graph").json()["nodes"]}
+check("one value per moment, from the first topic lit to now",
+      len(hist["times"]) == FRAMES + 1 and hist["times"][0] == round(THEN.timestamp(), 3)
+      and all(len(v) == FRAMES + 1 for v in lines.values()), str(hist["times"][:2]))
+check("dark at the start", all(v[0] == 0 for v in lines.values()))
+check("ends as the map is now",
+      all(abs(v[-1] / 100 - live[t]) <= 0.006 for t, v in lines.items()), f"{lines} {live}")
+first_lit = {t: next(i for i, x in enumerate(v) if x) for t, v in lines.items()}
+check("in the order they were learnt, a parent with its subtopic",
+      set(lines) == {async_t.id, parent.id, universal.id}
+      and first_lit[async_t.id] == first_lit[parent.id] < first_lit[universal.id],
+      str(first_lit))
+check("a failed card goes dark again", lines[universal.id][-1] == 0)
+
 if failures:
     print(f"{len(failures)} FAILED:")
     for f in failures:

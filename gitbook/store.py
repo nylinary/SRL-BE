@@ -162,6 +162,57 @@ class ReviewStore:
                                                               current_datetime=now))
                 for qid, card in rows if card}
 
+    def forgetting_curve(self, user_id: str) -> tuple[float, float]:
+        """``(factor, decay)`` of this user's curve: ``R = (1 + factor · days / S) ** decay``
+        with whole days since the last review, as ``get_card_retrievability`` has it. For
+        the map's timeline, which needs R hundreds of thousands of times."""
+        scheduler, _ = self._schedulers(user_id)
+        decay = -scheduler.parameters[20]
+        return 0.9 ** (1 / decay) - 1, decay
+
+    def replay(self, user_id: str, card_ids: set[str]) -> list[tuple[float, str, Card]]:
+        """``(reviewed_at, card_id, FSRS card after it)`` for every grade of these cards,
+        oldest first: how each card's memory went, for the map's timeline.
+
+        Replayed with today's weights, corrected by the stability each grade recorded
+        (rows older than that column have none). A card's last state is the stored one, so
+        the replay ends exactly where the schedule stands. A card with a state but no
+        grades on record (imported) appears once, at its last review.
+        """
+        _, scheduler = self._schedulers(user_id)     # the one without fuzz
+        with Session(self.engine) as session:
+            stored = {qid: Card.from_dict(card) for qid, card in session.exec(
+                select(Progress.question_id, Progress.card_json)
+                .where(Progress.user_id == user_id)).all() if card and qid in card_ids}
+            rows = session.exec(
+                select(Review.question_id, Review.rating, Review.reviewed_at,
+                       Review.stability_after)
+                .where(Review.user_id == user_id)
+                .order_by(Review.reviewed_at, Review.id)).all()
+        grades: dict[str, list] = {}
+        for qid, *grade in rows:
+            if qid in stored:
+                grades.setdefault(qid, []).append(grade)
+        out = []
+        for qid, final in stored.items():
+            mine = grades.get(qid, [])
+            if not mine and final.last_review is not None:
+                out.append((final.last_review.timestamp(), qid, final))
+            card = None
+            for i, (rating, ts, stability) in enumerate(mine):
+                if i == len(mine) - 1:
+                    card = final
+                else:
+                    when = datetime.fromtimestamp(ts, tz=timezone.utc)
+                    # An id of our own: without one ``Card()`` sleeps 1 ms to make it unique.
+                    card, _ = scheduler.review_card(
+                        card or Card(card_id=1, due=when), Rating(rating), review_datetime=when)
+                    if stability is not None:
+                        card.stability = stability
+                out.append((ts, qid, card))
+        out.sort(key=lambda s: s[0])
+        return out
+
     def stats(self, user_id: str, now: datetime | None = None) -> list[dict]:
         now = now or _now()
         scheduler, _ = self._schedulers(user_id)

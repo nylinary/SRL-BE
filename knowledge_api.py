@@ -618,6 +618,12 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
             "min_weight": cut,
         }
 
+    @router.get("/api/graph/history")
+    def get_graph_history(user: User = Depends(get_current_user)):
+        """The map's timeline: every topic's progress at each step from the first topic
+        learnt to now. See ``gitbook/history.py`` for how the steps are spaced."""
+        return graph_view.history(user.id)
+
     # ------------------------------------------------------------------- atoms
 
     @router.get("/api/atoms/{card_id}")

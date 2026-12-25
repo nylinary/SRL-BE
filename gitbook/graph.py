@@ -42,6 +42,7 @@ from datetime import datetime, timezone
 from fsrs import State
 from sqlmodel import Session, func, select
 
+from .history import pace
 from .knowledge import CardPoint, Fact, FactTopic, Topic, TopicEdge
 from .models import Card, Review
 
@@ -117,6 +118,7 @@ class GraphService:
         self.store = store
         self.settings = settings
         self._cache: dict[str, tuple[float, float, dict]] = {}
+        self._history: dict[str, tuple[float, float, dict]] = {}
         self._lock = threading.Lock()
 
     # ------------------------------------------------------------- structure
@@ -165,8 +167,13 @@ class GraphService:
     def invalidate(self, user_id: str) -> None:
         with self._lock:
             self._cache.pop(user_id, None)
+            self._history.pop(user_id, None)
 
-    def _progress(self, user_id: str, now: float) -> dict[str, dict]:
+    def _taught(self, user_id: str) -> tuple[list[str], dict[str, list[str]],
+                                             dict[str, dict[str, str]]]:
+        """What progress is made of: the topics' ids, ``{fact: [cards teaching it]}`` and
+        ``{topic: {fact: importance}}`` with the facts of the topics beneath it (Р41: a
+        fact nothing teaches is in neither)."""
         with Session(self.engine) as session:
             topic_ids = list(session.exec(
                 select(Topic.id).where(Topic.user_id == user_id)).all())
@@ -188,6 +195,21 @@ class GraphService:
         for card_id, fact_id in items:
             teaching.setdefault(fact_id, []).append(card_id)
 
+        own: dict[str, dict[str, str]] = {}
+        for topic_id, fact_id, importance in links:
+            if fact_id in teaching:
+                own.setdefault(topic_id, {})[fact_id] = importance
+        below = descendants_map(self.children(user_id), topic_ids)
+        rolled: dict[str, dict[str, str]] = {}
+        for topic_id in topic_ids:
+            facts = dict(own.get(topic_id, {}))
+            for sub in below.get(topic_id, ()):
+                facts.update(own.get(sub, {}))
+            rolled[topic_id] = facts
+        return topic_ids, teaching, rolled
+
+    def _progress(self, user_id: str, now: float) -> dict[str, dict]:
+        topic_ids, teaching, rolled = self._taught(user_id)
         recall = self.store.retrievabilities(
             user_id, [c for ids in teaching.values() for c in ids],
             datetime.fromtimestamp(now, tz=timezone.utc))
@@ -202,17 +224,9 @@ class GraphService:
         graded = set(schedules)
         started = {fid for fid, ids in teaching.items() if any(c in graded for c in ids)}
 
-        own: dict[str, dict[str, str]] = {}
-        for topic_id, fact_id, importance in links:
-            if fact_id in fact_r:          # Р41: a fact nothing teaches is not counted
-                own.setdefault(topic_id, {})[fact_id] = importance
-        below = descendants_map(self.children(user_id), topic_ids)
-
         out: dict[str, dict] = {}
         for topic_id in topic_ids:
-            facts: dict[str, str] = dict(own.get(topic_id, {}))
-            for sub in below.get(topic_id, ()):
-                facts.update(own.get(sub, {}))
+            facts = rolled[topic_id]
             if not facts:
                 out[topic_id] = {"progress": None, "facts": 0, "known": 0, "started": 0}
                 continue
@@ -223,6 +237,94 @@ class GraphService:
                              "known": sum(1 for f in facts if fact_r[f] >= 0.9),
                              "started": sum(1 for f in facts if f in started)}
         return out
+
+    # --------------------------------------------------------------- history
+
+    def history(self, user_id: str) -> dict:
+        """The map's timeline: ``{times, topics}`` (``gitbook/history.py``).
+
+        ``times`` are the moments of the frames, from the first topic lighting up to now;
+        ``topics`` is ``{topic_id: [progress in % at each of them]}`` for the topics that
+        were lit at any. Frame 0 is the sky before anything was learnt. Both are empty
+        while nothing has been learnt. Cached like ``progress``.
+
+        It follows the cards as they are today: answers to cards since deleted or archived
+        are not in it, so the last frame is the map as it is now.
+        """
+        stamp, last = time.time(), self._last_graded_at(user_id)
+        with self._lock:
+            hit = self._history.get(user_id)
+        if hit is not None and hit[1] == last \
+                and stamp - hit[0] < setting(self.settings, "progress_cache_seconds"):
+            return hit[2]
+        value = self._replay(user_id, stamp)
+        with self._lock:
+            self._history[user_id] = (stamp, last, value)
+        return value
+
+    def _replay(self, user_id: str, now: float) -> dict:
+        topic_ids, teaching, rolled = self._taught(user_id)
+        facts_of: dict[str, list[str]] = {}
+        for fact_id, ids in teaching.items():
+            for card_id in ids:
+                facts_of.setdefault(card_id, []).append(fact_id)
+        topics_of: dict[str, list[str]] = {}
+        for topic_id, facts in rolled.items():
+            for fact_id in facts:
+                topics_of.setdefault(fact_id, []).append(topic_id)
+
+        # Every answer in order, each with the state it left its card in and the topics it
+        # lit for the first time. The track begins with the first answer that lit one.
+        steps = [s for s in self.store.replay(user_id, set(facts_of)) if s[0] <= now]
+        seen: set[str] = set()
+        events: list[tuple[float, int]] = []
+        first = 0
+        for i, (ts, card_id, state) in enumerate(steps):
+            lit = set() if state.state in LEARNING_STATES else {
+                t for f in facts_of[card_id] for t in topics_of.get(f, ())} - seen
+            seen |= lit
+            if not seen:
+                first = i + 1
+            else:
+                events.append((ts, len(lit)))
+
+        # What each card adds to each topic at full recall, in percent.
+        total = {t: sum(CORE_WEIGHT if imp == "core" else 1.0 for imp in rolled[t].values())
+                 for t in seen}
+        shares: dict[str, list[tuple[str, float]]] = {}
+        for card_id in {s[1] for s in steps}:
+            mine: dict[str, float] = {}
+            for fact_id in facts_of[card_id]:
+                for topic_id in topics_of.get(fact_id, ()):
+                    if topic_id in seen:
+                        weight = CORE_WEIGHT if rolled[topic_id][fact_id] == "core" else 1.0
+                        mine[topic_id] = mine.get(topic_id, 0.0) \
+                            + 100 * weight / len(teaching[fact_id]) / total[topic_id]
+            shares[card_id] = list(mine.items())
+
+        factor, decay = self.store.forgetting_curve(user_id)
+        known: dict[str, tuple[float, float]] = {}     # card → last review, factor / S
+        applied = 0
+        times: list[float] = []
+        lines: dict[str, list[int]] = {t: [] for t in topic_ids if t in seen}
+        for at, count in pace(events, now):
+            upto = first + count if count else 0
+            for _, card_id, state in steps[applied:upto]:
+                if state.state in LEARNING_STATES or not state.stability:
+                    known.pop(card_id, None)
+                else:
+                    known[card_id] = (state.last_review.timestamp(), factor / state.stability)
+            applied = max(applied, upto)
+            score = dict.fromkeys(lines, 0.0)
+            for card_id, (last, slope) in known.items():
+                days = (at - last) // 86400
+                r = (1 + slope * days) ** decay if days > 0 else 1.0
+                for topic_id, share in shares[card_id]:
+                    score[topic_id] += r * share
+            times.append(round(at, 3))
+            for topic_id, line in lines.items():
+                line.append(round(score[topic_id]))
+        return {"times": times, "topics": {t: v for t, v in lines.items() if any(v)}}
 
     # ---------------------------------------------------------------- bridges
 
