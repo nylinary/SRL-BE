@@ -1,5 +1,8 @@
 # Spaced Repetition (FSRS)
 
+> What the user sees, screen by screen and in plain words, is in [logic.md](logic.md)
+> (Russian). This page is the mechanics for developers; keep both in step.
+
 Scheduling is handled by **py-fsrs** (FSRS-6). A *review* is recorded **only** when the
 user grades themselves Again/Hard/Good/Easy (1–4) — merely viewing a card records nothing,
 so the schedule reflects real recall attempts.
@@ -51,13 +54,13 @@ the owner sees next is the job of `gitbook/study.py` (`POST /api/study/next`), f
 
 Only `kind='atomic'` and `kind='list'` (Р27: a list of details asked at once, taught after the topic's atoms), unarchived, unlocked cards are in this pool. The old picker
 (`POST /api/questions/random`) keeps serving the **legacy** cards only, so the old screen
-neither leaks atoms past the daily limit nor schedules archived cards.
+neither leaks atoms nor schedules archived cards.
 
 Open **synthesis** and **table-of-contents** cards are in the pool too. They are never
 "new": a synthesis card is due from the moment it opens, a toc card from the moment it is
 made, and FSRS schedules both from their first grade on — so they come through the due
-queue and the daily new-atom limit does not hold them back. Bridge cards (stage 5) will
-join the same way.
+queue and do not count towards the daily goal of new atoms. Open bridge cards join the
+same way.
 
 ## Synthesis cards: the checklist
 
@@ -133,6 +136,10 @@ every topic beneath it (`part_of`, with a visited set against cycles).
 - Computed on the fly and cached for `PROGRESS_CACHE_SECONDS` (60). Nothing is stored,
   so progress falls by itself when nothing is reviewed, and a new topic that reuses
   learnt facts does not start from zero.
+
+- The same rule run over the past is the map's timeline (`GraphService.history`,
+  `gitbook/history.py`): every card's FSRS states are replayed from `reviews`, the progress
+  is worked out at 121 moments. Described in full in [logic.md](logic.md), section 10.
 
 ## Per-user weights
 
