@@ -50,6 +50,7 @@ backend/
 │   ├── synthesis.py       # synthesis cards: unlock, checklist grading, probes, toc
 │   ├── graph.py           # edge weight, bridge unlocks, topic progress roll-up and its replay
 │   ├── history.py         # the pace of the map's timeline
+│   ├── sky_video.py       # the timeline as an MP4 (Pillow frames → ffmpeg from imageio-ffmpeg)
 │   ├── activity.py        # profile activity: buckets, estimated minutes, streak
 │   ├── optimizer.py       # OptimizerService: per-user weight training
 │   ├── render.py          # GitBook markdown → HTML (used only by /asset-era content)

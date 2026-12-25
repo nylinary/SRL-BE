@@ -30,6 +30,7 @@ dependencies = [
     "pillow>=10",
     "pillow-heif>=0.18",
     "pypdfium2>=4",
+    "imageio-ffmpeg>=0.6",   # a static ffmpeg, for the map's video (gitbook/sky_video.py)
 ]
 
 [project.optional-dependencies]

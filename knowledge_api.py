@@ -31,9 +31,10 @@ from __future__ import annotations
 import re
 import time
 from datetime import datetime, timezone
+from typing import Literal
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func
 from sqlmodel import Session, select
@@ -51,6 +52,7 @@ from gitbook.knowledge_store import (
     TopicRepository,
 )
 from gitbook.models import Card, Review, User
+from gitbook.sky_video import MAX_STARS, Star, render
 from gitbook.study import StudyPlanner
 from gitbook.synthesis import SynthesisError, SynthesisService
 
@@ -76,6 +78,18 @@ class FromCardIn(BaseModel):
 
 class FromReadingIn(BaseModel):
     item_id: str
+
+
+class StarIn(BaseModel):
+    id: str
+    x: float = Field(ge=-1e6, le=1e6, allow_inf_nan=False)
+    y: float = Field(ge=-1e6, le=1e6, allow_inf_nan=False)
+    big: bool = False   # a topic with subtopics
+
+
+class SkyVideoIn(BaseModel):
+    stars: list[StarIn] = Field(min_length=1, max_length=MAX_STARS)
+    theme: Literal["dark", "light"] = "dark"
 
 
 class PointOutcome(BaseModel):
@@ -623,6 +637,17 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
         """The map's timeline: every topic's progress at each step from the first topic
         learnt to now. See ``gitbook/history.py`` for how the steps are spaced."""
         return graph_view.history(user.id)
+
+    @router.post("/api/graph/video")
+    def make_graph_video(body: SkyVideoIn, user: User = Depends(get_current_user)):
+        """The timeline as an MP4. The app sends where its stars stand; how they lit up
+        comes from the history here. Takes a few seconds (``gitbook/sky_video.py``)."""
+        lines = graph_view.history(user.id)["topics"]
+        if not lines:
+            raise HTTPException(status_code=409, detail="Nothing learnt yet")
+        video = render([Star(s.id, s.x, s.y, s.big) for s in body.stars], lines, body.theme)
+        return Response(video, media_type="video/mp4", headers={
+            "Content-Disposition": 'attachment; filename="learny-map.mp4"'})
 
     # ------------------------------------------------------------------- atoms
 
