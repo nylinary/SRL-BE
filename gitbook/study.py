@@ -213,6 +213,28 @@ def _spread(queue: list[Atom], last_passage: str | None, exclude) -> Atom:
     return queue[0]
 
 
+def forecast(due: list[float], *, now: float, tz_offset_minutes: int = 0,
+             days: int = 30) -> dict:
+    """Cards to repeat on each of the next ``days`` local days, today first.
+
+    ``due`` holds one due time per card, so every card is counted once, on the day its
+    next review falls. Whatever is overdue lands on today: that is when it will be asked.
+    """
+    shift = timedelta(minutes=tz_offset_minutes)
+    today = (datetime.fromtimestamp(now, tz=timezone.utc) + shift).date()
+    counts = [0] * days
+    for ts in due:
+        day = (datetime.fromtimestamp(max(ts, now), tz=timezone.utc) + shift).date()
+        index = (day - today).days
+        if index < days:
+            counts[index] += 1
+    return {
+        "days": [{"date": (today + timedelta(days=i)).isoformat(), "cards": n}
+                 for i, n in enumerate(counts)],
+        "total": sum(counts),
+    }
+
+
 class StudyPlanner:
     """Loads what :func:`choose` needs from the database, for one owner."""
 
@@ -343,6 +365,31 @@ class StudyPlanner:
             ).all()
         return [(a, b) for a, b in rows]
 
+    def pool(self, user_id: str, *, now: float) -> tuple[list[Atom], dict, dict]:
+        """Every card study can show now, the stored schedules, and the same schedules
+        with the open synthesis/toc/bridge cards added: those are due from the moment they
+        opened until FSRS has a schedule of its own for them."""
+        self.synthesis.refresh_unlocks(user_id, now)
+        self.graph.refresh_unlocks(user_id, now)
+        cards = self.atoms(user_id, now=now)
+        schedules = self.store.schedules(user_id)
+        pool_schedules = dict(schedules)
+        for card, opened_at in self.opened(user_id, now=now):
+            cards.append(card)
+            pool_schedules.setdefault(card.id, {"due": opened_at, "state": 0, "reps": 0})
+        return cards, schedules, pool_schedules
+
+    def forecast(self, user_id: str, *, days: int = 30, tz_offset_minutes: int = 0,
+                 now: float | None = None) -> dict:
+        """The profile's review calendar: :func:`forecast` over the cards study would show.
+        New cards have no due time and are not in it."""
+        import time
+
+        now = time.time() if now is None else now
+        cards, _, schedules = self.pool(user_id, now=now)
+        return forecast([schedules[c.id]["due"] for c in cards if c.id in schedules],
+                        now=now, tz_offset_minutes=tz_offset_minutes, days=days)
+
     def next(self, user_id: str, *, scope: set[str] | None = None,
              exclude: set[str] | frozenset[str] = frozenset(),
              tz_offset_minutes: int = 0, now: float | None = None) -> Choice:
@@ -350,10 +397,7 @@ class StudyPlanner:
         import time
 
         now = time.time() if now is None else now
-        self.synthesis.refresh_unlocks(user_id, now)
-        self.graph.refresh_unlocks(user_id, now)
-        everything = self.atoms(user_id, now=now)
-        schedules = self.store.schedules(user_id)
+        everything, schedules, pool_schedules = self.pool(user_id, now=now)
 
         started = {a.topic_id for a in everything if a.id in schedules and a.topic_id}
         has_new = {a.topic_id for a in everything if a.id not in schedules and a.topic_id}
@@ -361,13 +405,6 @@ class StudyPlanner:
         # has to be learnt first. ``choose`` lifts the block if nothing else is left.
         blocked = {needs for needs, needed in self.prerequisites(user_id)
                    if needed in has_new and needs != needed}
-
-        # Open synthesis/toc/bridge cards are due from the moment they opened until FSRS has a
-        # schedule of its own for them.
-        pool_schedules = dict(schedules)
-        for card, opened_at in self.opened(user_id, now=now):
-            everything.append(card)
-            pool_schedules.setdefault(card.id, {"due": opened_at, "state": 0, "reps": 0})
 
         pool = everything if scope is None else [
             a for a in everything

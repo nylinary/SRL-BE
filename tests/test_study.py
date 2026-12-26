@@ -26,7 +26,7 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from gitbook.study import Atom, choose, day_start  # noqa: E402
+from gitbook.study import Atom, choose, day_start, forecast  # noqa: E402
 
 failures: list[str] = []
 
@@ -115,6 +115,21 @@ L1 = Atom("l1", "A", None, LAST, 9.0, 0.1, kind="list")
 check("a list card of a topic comes after the topic's atoms (Р27)",
       [choose([L1, A3], {}, now=NOW, new_today=0, new_limit=20).atom.id,
        choose([L1], {}, now=NOW, new_today=0, new_limit=20).atom.id] == ["a3", "l1"])
+
+print("forecast(): each card once, on the local day of its next review")
+EVENING = datetime(2026, 12, 26, 20, 0, tzinfo=timezone.utc).timestamp()   # 03:00 on the 27th at +7
+DAY = 86400.0
+f = forecast([EVENING - 5 * DAY, EVENING - 60, EVENING + 600, EVENING + 5 * 3600, EVENING + 29 * DAY,
+              EVENING + 30 * DAY], now=EVENING)
+by_day = {d["date"]: d["cards"] for d in f["days"]}
+check("thirty days, today first", len(f["days"]) == 30 and f["days"][0]["date"] == "2026-12-26"
+      and f["days"][-1]["date"] == "2027-01-24", str(f["days"][-1]))
+check("overdue and later today both land on today", by_day["2026-12-26"] == 3, str(by_day))
+check("after midnight is tomorrow", by_day["2026-12-27"] == 1)
+check("the last day counts, the day after it does not", by_day["2027-01-24"] == 1 and f["total"] == 5)
+f7 = forecast([EVENING - 60, EVENING + 5 * 3600], now=EVENING, tz_offset_minutes=420, days=7)
+check("days are the owner's (+7: both on the 27th)", f7["days"][0] == {"date": "2026-12-27", "cards": 2}, str(f7))
+check("no cards → zeros", forecast([], now=EVENING)["total"] == 0)
 
 print("day_start(): the owner's local midnight")
 t = datetime(2026, 12, 12, 22, 30, tzinfo=timezone.utc).timestamp()
@@ -444,7 +459,17 @@ check("the first atom of an unstarted topic comes with its text",
 check("scope to an unknown topic → 404",
       http.post("/api/study/next", json={"topic_id": "nope"}).status_code == 404)
 
+fc = http.get("/api/forecast?days=400")
+check("GET /api/forecast refuses too long a span", fc.status_code == 400)
+fc = http.get("/api/forecast?days=366").json()
+scheduled = [c.id for c in planner.pool(USER, now=time.time())[0] if c.id in store.schedules(USER)]
+check("GET /api/forecast counts every scheduled card of the pool once, new ones not",
+      len(fc["days"]) == 366 and len(scheduled) > 0 and fc["total"] >= len(scheduled), str(fc["total"]))
+check("…and today holds at least what is due now",
+      fc["days"][0]["cards"] >= http.post("/api/study/next", json={}).json()["counts"]["due"])
+
 current["user"] = User(id=OTHER, email="o@example.com")
+check("…and an empty forecast for another owner", http.get("/api/forecast").json()["total"] == 0)
 check("another owner gets 404 on the topic", http.get(f"/api/topics/{root.id}").status_code == 404)
 check("…on the atom", http.get(f"/api/atoms/{atom_id}").status_code == 404)
 check("…on the run", http.get(f"/api/runs/{run.id}").status_code == 404)

@@ -598,6 +598,17 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
             "id": weakest[0], "title": titles.get(weakest[0], ""), "progress": weakest[1]}
         return out
 
+    @router.get("/api/forecast")
+    def get_forecast(days: int = 30, tz_offset_minutes: int = 0,
+                     user: User = Depends(get_current_user)):
+        """The profile's review calendar: cards to repeat on each of the next ``days``
+        days, today (with everything overdue) first. See ``gitbook/study.py``."""
+        if not 1 <= days <= 366:
+            raise HTTPException(status_code=400, detail="days out of range")
+        if not -14 * 60 <= tz_offset_minutes <= 14 * 60:
+            raise HTTPException(status_code=400, detail="tz_offset_minutes out of range")
+        return planner.forecast(user.id, days=days, tz_offset_minutes=tz_offset_minutes)
+
     # ------------------------------------------------------------------- graph
 
     @router.get("/api/graph")
