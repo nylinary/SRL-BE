@@ -42,7 +42,7 @@ from sqlmodel import Session, select
 from auth.deps import get_current_user
 from content import doc_to_text, markdown_to_doc, render_doc
 from gitbook.activity import PERIODS, activity
-from gitbook.graph import GraphService, descendants_map, setting
+from gitbook.graph import LEARNABLE, GraphService, descendants_map, setting
 from gitbook.knowledge import CardPoint, Fact, FactTopic, Passage, Topic, TopicEdge
 from gitbook.knowledge_store import (
     GraphRepository,
@@ -85,6 +85,10 @@ class StarIn(BaseModel):
     x: float = Field(ge=-1e6, le=1e6, allow_inf_nan=False)
     y: float = Field(ge=-1e6, le=1e6, allow_inf_nan=False)
     big: bool = False   # a topic with subtopics
+    # A star that goes round (x, y): how far out, the angle it starts at, seconds a round.
+    r: float = Field(default=0, ge=0, le=1e6, allow_inf_nan=False)
+    a: float = Field(default=0, ge=-1e3, le=1e3, allow_inf_nan=False)
+    t: float = Field(default=60, ge=1, le=1e6, allow_inf_nan=False)
 
 
 class SkyVideoIn(BaseModel):
@@ -629,7 +633,8 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
 
         ``part_of`` and ``prerequisite`` edges are always included; ``related`` ones from
         ``min_weight`` up (default ``GRAPH_MIN_WEIGHT``). Each edge says how many bridge
-        cards it carries.
+        cards it carries. ``cards`` is the topic's own live cards, without its subtopics':
+        the app's map puts a subtopic with fewer of them closer to its topic (Р56).
         """
         cut = setting(settings, "graph_min_weight") if min_weight is None else min_weight
         progress = graph_view.progress(user.id)
@@ -642,9 +647,15 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
                     Card.user_id == user.id, Card.kind == "bridge",
                     Card.archived == False, Card.edge_id.isnot(None))  # noqa: E712
                 .group_by(Card.edge_id)).all())
+            counts = dict(session.exec(
+                select(Card.topic_id, func.count()).where(
+                    Card.user_id == user.id, Card.kind.in_(LEARNABLE),
+                    Card.archived == False)  # noqa: E712
+                .group_by(Card.topic_id)).all())
         return {
             "nodes": [{
                 "id": t.id, "title": t.title, "source_id": t.source_id,
+                "cards": int(counts.get(t.id, 0)),
                 **progress.get(t.id, {"progress": None, "facts": 0, "known": 0}),
             } for t in topics.list(user.id)],
             "edges": [{
@@ -668,7 +679,7 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
         lines = graph_view.history(user.id)["topics"]
         if not lines:
             raise HTTPException(status_code=409, detail="Nothing learnt yet")
-        video = render([Star(s.id, s.x, s.y, s.big) for s in body.stars], lines)
+        video = render([Star(s.id, s.x, s.y, s.big, s.r, s.a, s.t) for s in body.stars], lines)
         return Response(video, media_type="video/mp4", headers={
             "Content-Disposition": 'attachment; filename="learny-map.mp4"'})
 

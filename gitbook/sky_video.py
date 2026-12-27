@@ -40,6 +40,9 @@ class Star(NamedTuple):
     x: float
     y: float
     big: bool
+    r: float = 0.0       # it goes round (x, y) this far out (0 = stands still)…
+    a: float = 0.0       # …from this angle…
+    t: float = 60.0      # …once in this many seconds
 
 
 def replay_seconds(stars: int) -> float:
@@ -56,14 +59,15 @@ def star_colour(lit: float) -> str:
     return "#" + "".join(f"{round(p + (q - p) * k):02x}" for p, q in zip(a, b))
 
 
-@lru_cache(maxsize=4096)
-def _disc(half_px: int, opacity: int) -> Image.Image:
-    """A smooth-edged disc as a mask: radius in half pixels, opacity in percent."""
+@lru_cache(maxsize=8192)
+def _disc(half_px: int, opacity: int, qx: int, qy: int) -> Image.Image:
+    """A smooth-edged disc as a mask: radius in half pixels, opacity in percent, moved right
+    and down by quarters of a pixel (or the slow orbits would go in jerks)."""
     r = half_px / 2
-    size = 2 * math.ceil(r) + 1
+    size = 2 * math.ceil(r) + 3
     big = Image.new("L", (size * 4, size * 4), 0)
-    mid = size * 2
-    ImageDraw.Draw(big).ellipse((mid - r * 4, mid - r * 4, mid + r * 4, mid + r * 4),
+    midx, midy = size * 2 + qx, size * 2 + qy
+    ImageDraw.Draw(big).ellipse((midx - r * 4, midy - r * 4, midx + r * 4, midy + r * 4),
                                 fill=round(255 * opacity / 100))
     return big.resize((size, size), Image.Resampling.BOX)
 
@@ -72,19 +76,30 @@ def _paint(img: Image.Image, x: float, y: float, r: float, ink: str, opacity: fl
     percent = round(opacity * 100)
     if percent <= 0:
         return
-    mask = _disc(max(1, round(r * 2)), percent)
-    half = mask.width // 2
-    img.paste(ink, (round(x) - half, round(y) - half,
-                    round(x) - half + mask.width, round(y) - half + mask.height), mask)
+    left, top = math.floor(x), math.floor(y)
+    mask = _disc(max(1, round(r * 2)), percent, int((x - left) * 4), int((y - top) * 4))
+    left, top = left - mask.width // 2, top - mask.height // 2
+    img.paste(ink, (left, top, left + mask.width, top + mask.height), mask)
 
 
-def place(stars: list[Star]) -> list[tuple[float, float]]:
-    """The stars on the picture: the whole sky, centred, as large as fits."""
-    xs, ys = [s.x for s in stars], [s.y for s in stars]
-    w, h = max(xs) - min(xs), max(ys) - min(ys)
-    k = min((W - 2 * MARGIN) / max(w, 1.0), (H - 2 * MARGIN) / max(h, 1.0), 2 * SCALE)
-    cx, cy = (max(xs) + min(xs)) / 2, (max(ys) + min(ys)) / 2
-    return [(W / 2 + (s.x - cx) * k, H / 2 + (s.y - cy) * k) for s in stars]
+def place(stars: list[Star]) -> list[tuple[float, float, float]]:
+    """The stars on the picture, whole orbits included: the whole sky, centred, as large as
+    fits. ``(x, y, r)`` in pixels: the middle of the orbit and its radius."""
+    x0, x1 = min(s.x - s.r for s in stars), max(s.x + s.r for s in stars)
+    y0, y1 = min(s.y - s.r for s in stars), max(s.y + s.r for s in stars)
+    k = min((W - 2 * MARGIN) / max(x1 - x0, 1.0), (H - 2 * MARGIN) / max(y1 - y0, 1.0), 2 * SCALE)
+    cx, cy = (x1 + x0) / 2, (y1 + y0) / 2
+    return [(W / 2 + (s.x - cx) * k, H / 2 + (s.y - cy) * k, s.r * k) for s in stars]
+
+
+def turned(stars: list[Star], at: list[tuple[float, float, float]],
+           seconds: float) -> list[tuple[float, float]]:
+    """Where the stars stand after ``seconds`` of going round."""
+    out = []
+    for star, (x, y, r) in zip(stars, at):
+        angle = star.a + seconds / star.t * math.tau
+        out.append((x + math.cos(angle) * r, y + math.sin(angle) * r) if r else (x, y))
+    return out
 
 
 def frame(stars: list[Star], at: list[tuple[float, float]], lines: dict[str, list[int]],
@@ -135,14 +150,11 @@ def render(stars: list[Star], lines: dict[str, list[int]]) -> bytes:
             stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         ) as ffmpeg:
             try:
-                first = frame(stars, at, lines, 0).tobytes()
-                for _ in range(round(HOLD_START * FPS)):
-                    ffmpeg.stdin.write(first)
-                for i in range(1, moving + 1):
-                    shot = frame(stars, at, lines, last * i / moving).tobytes()
-                    ffmpeg.stdin.write(shot)
-                for _ in range(round(HOLD_END * FPS)):
-                    ffmpeg.stdin.write(shot)
+                still, end = round(HOLD_START * FPS), round(HOLD_END * FPS)
+                for i in range(still + moving + end):      # the orbits never stop
+                    step = last * min(1.0, max(0, i - still + 1) / moving)
+                    shot = frame(stars, turned(stars, at, i / FPS), lines, step)
+                    ffmpeg.stdin.write(shot.tobytes())
                 ffmpeg.stdin.close()
             except BrokenPipeError:
                 pass                      # ffmpeg died: its exit code says so below

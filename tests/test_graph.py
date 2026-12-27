@@ -32,6 +32,7 @@ from types import SimpleNamespace
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from gitbook.history import FRAMES, pace  # noqa: E402
+from gitbook.sky_video import Star, place, turned  # noqa: E402
 from gitbook.graph import (  # noqa: E402
     DEFAULTS,
     descendants_map,
@@ -70,6 +71,17 @@ check("Р42: with the defaults that pair earns a bridge",
 check("Р42: with 0.4/0.3/0.3 it could not (that is why they changed)",
       link_weight(shared=0, cosine=0.879, verdict="strong", settings=OLD) < 0.6)
 check("a pair is stored in one order", ordered("b", "a") == ordered("a", "b") == ("a", "b"))
+
+print("the video's orbits")
+_sun, _moon = Star("s", 0, 0, True), Star("m", 0, 0, False, r=10, a=0, t=40)
+_at = place([_sun, _moon])
+_radius = _at[1][2]
+_now, _quarter, _round = (turned([_sun, _moon], _at, s) for s in (0, 10, 40))
+check("a centre stands still", _now[0] == _quarter[0])
+check("a subtopic is a quarter of the way round after a quarter of its time",
+      math.isclose(_quarter[1][0], _now[0][0], abs_tol=1e-6)
+      and math.isclose(_quarter[1][1], _now[0][1] + _radius, abs_tol=1e-6))
+check("…and back after all of it", math.dist(_now[1], _round[1]) < 1e-6)
 
 print("walking part_of")
 tree = {"root": ["a", "b"], "a": ["a1"], "a1": ["root"]}       # a cycle back to root
@@ -437,6 +449,10 @@ body = http.get("/api/graph").json()
 node = {n["id"]: n for n in body["nodes"]}
 check("GET /api/graph: every topic with its progress",
       len(node) == 4 and node[async_t.id]["progress"] is not None)
+check("…and its own live cards, without its subtopics'", all(
+    n["cards"] == len([c for c in cards.for_topic(USER, t) if c.kind in ("atomic", "list")
+                       and not c.archived]) for t, n in node.items())
+      and node[async_t.id]["cards"] > 0, str({t: n["cards"] for t, n in node.items()}))
 kinds = {(e["kind"], frozenset({e["from"], e["to"]})): e for e in body["edges"]}
 check("…part_of edges always",
       ("part_of", frozenset({async_t.id, parent.id})) in kinds)
@@ -500,6 +516,7 @@ check("in the order they were learnt, a parent with its subtopic",
       str(first_lit))
 check("a failed card goes dark again", lines[universal.id][-1] == 0)
 stars = [{"id": t, "x": i * 100.0, "y": i * 50.0, "big": i == 0} for i, t in enumerate(live)]
+stars[1] |= {"x": 0.0, "y": 0.0, "r": 40.0, "a": 1.0, "t": 30.0}      # goes round the first
 video = http.post("/api/graph/video", json={"stars": stars})
 check("the video is an MP4", video.status_code == 200
       and video.headers["content-type"] == "video/mp4" and video.content[4:8] == b"ftyp")
