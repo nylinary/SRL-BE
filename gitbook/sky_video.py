@@ -94,7 +94,8 @@ def frame(stars: list[Star], at: list[tuple[float, float]], lines: dict[str, lis
     img = Image.new("RGB", (W, H), BG[theme])
     lit = []
     for star, (x, y) in zip(stars, at):
-        r = (4.5 if star.big else 3.0) * SCALE
+        r = (6.0 if star.big else 3.0) * SCALE         # the dot: a topic with subtopics twice as wide
+        halo = (4.5 if star.big else 3.0) * SCALE      # what its halos grow from
         line = lines.get(star.id)
         if not line:
             lit.append((x, y, r, 0.0))
@@ -110,9 +111,9 @@ def frame(stars: list[Star], at: list[tuple[float, float]], lines: dict[str, lis
                 on -= 1
             glow = min(1 - (step - on) / FLASH, step - on + 1, (last - step) / FLASH)
             if glow > 0:
-                _paint(img, x, y, r * (3 + 2 * glow), FLASH_INK[theme], glow * 0.45)
+                _paint(img, x, y, halo * (3 + 2 * glow), FLASH_INK[theme], glow * 0.45)
         if now >= 0.25:
-            _paint(img, x, y, r * (2 + now * 2), star_colour(now, theme),
+            _paint(img, x, y, halo * (2 + now * 2), star_colour(now, theme),
                    0.06 + (now - 0.25) * 0.3)
     for x, y, r, now in lit:
         if theme == "light":
