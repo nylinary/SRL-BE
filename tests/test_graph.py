@@ -402,6 +402,7 @@ graph.upsert_edge(USER, from_topic_id=parent.id, to_topic_id=async_t.id, kind="p
 p = service.progress(USER, now=NOW)
 check("a part_of cycle still computes",
       p[parent.id]["facts"] == 3 and p[async_t.id]["facts"] == 3, f"{p[async_t.id]}")
+check("the path to a topic stops at a cycle", graph.path(USER, async_t.id) == [parent.id])
 with Session(engine) as session:
     for e in session.exec(select(TopicEdge).where(TopicEdge.from_topic_id == parent.id,
                                                   TopicEdge.kind == "part_of")).all():

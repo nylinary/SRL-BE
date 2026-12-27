@@ -456,6 +456,10 @@ check("the first atom of an unstarted topic comes with its text",
       fresh["reason"] == "new" and fresh["intro"] is not None
       and fresh["intro"]["topic_id"] == child.id and fresh["intro"]["passages"]
       if not started_child else True, json.dumps(fresh)[:200])
+check("…and with the topics it lies in, root first",
+      fresh["intro"]["path"] == [{"id": root.id, "title": root.title}]
+      if not started_child else True, json.dumps(fresh)[:200])
+check("a root topic has an empty path", graph.path(USER, root.id) == [])
 check("scope to an unknown topic → 404",
       http.post("/api/study/next", json={"topic_id": "nope"}).status_code == 404)
 

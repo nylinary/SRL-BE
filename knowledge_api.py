@@ -728,8 +728,10 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
         if choice.reason == "new" and card.topic_id and not topic_started(user.id, card):
             topic = topics.get(user.id, card.topic_id)
             if topic is not None:
+                above = [topics.get(user.id, i) for i in graph.path(user.id, topic.id)]
                 out["intro"] = {
                     "topic_id": topic.id, "title": topic.title, "scope": topic.scope,
+                    "path": [{"id": t.id, "title": t.title} for t in above if t is not None],
                     "passages": [passage_out(p)
                                  for p in passages.list_for_topic(user.id, topic.id)],
                 }

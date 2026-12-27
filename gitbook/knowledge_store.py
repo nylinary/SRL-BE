@@ -504,6 +504,24 @@ class GraphRepository:
             frontier = nxt
         return out
 
+    def path(self, user_id: str, topic_id: str, *, max_depth: int = 12) -> list[str]:
+        """The topics this one lies in, root first, without the topic itself.
+
+        A topic with several parents follows one of them, the same on every call: the
+        first by id. Cycles and depth are bounded as in :meth:`descendants`.
+        """
+        seen: set[str] = {topic_id}
+        out: list[str] = []
+        node = topic_id
+        for _ in range(max_depth):
+            above = sorted(p for p in self.parents(user_id, node) if p not in seen)
+            if not above:
+                break
+            node = above[0]
+            seen.add(node)
+            out.append(node)
+        return out[::-1]
+
     def shared_fact_counts(self, user_id: str, topic_id: str) -> dict[str, int]:
         """How many facts this topic shares with each other topic.
 
