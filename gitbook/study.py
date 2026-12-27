@@ -28,6 +28,10 @@ dozens of small cards that only make sense learnt in order:
    ``LEARN_AHEAD_MINUTES`` is shown now instead of making the owner wait out a
    ten-minute learning step.
 
+A session can also be only one half of that (Р52, the catalog's two buttons): ``mode``
+``"review"`` takes just the scheduled cards, ``"learn"`` just the new ones plus those still
+in their first learning steps (:func:`in_mode`).
+
 And one thing the response *adds*: before the first atom of a topic nobody has started,
 the topic's own text comes with the card (``intro``) — "read this in two minutes" — so
 the atoms land on an explanation rather than out of nowhere.
@@ -213,6 +217,22 @@ def _spread(queue: list[Atom], last_passage: str | None, exclude) -> Atom:
     return queue[0]
 
 
+def in_mode(card: Atom, schedule: dict | None, mode: str | None) -> bool:
+    """Whether a session of this ``mode`` may show the card (Р52).
+
+    ``"review"`` — every card with a schedule. ``"learn"`` — new cards, and new cards that
+    have not left the first learning steps yet (state ``Learning``): a card answered "Good"
+    once comes back in ten minutes, and learning it is not finished before that. A forgotten
+    card (``Relearning``) and an open synthesis, toc or bridge card are reviews only.
+    ``None`` — everything.
+    """
+    if mode == "review":
+        return schedule is not None
+    if mode == "learn":
+        return schedule is None or (schedule["state"] == 1 and card.kind in LEARNABLE)
+    return True
+
+
 def forecast(due: list[float], *, now: float, tz_offset_minutes: int = 0,
              days: int = 30) -> dict:
     """Cards to repeat on each of the next ``days`` local days, today first.
@@ -379,6 +399,28 @@ class StudyPlanner:
             pool_schedules.setdefault(card.id, {"due": opened_at, "state": 0, "reps": 0})
         return cards, schedules, pool_schedules
 
+    def available(self, user_id: str, *, now: float) -> dict[str, dict[str, set[str]]]:
+        """``{topic_id: {"review": card ids, "learn": card ids}}`` — what a session of each
+        mode would show right now, by the card's own topic (a bridge under both of its).
+
+        Read from the same pool as :meth:`next`, so a button lit by these numbers never
+        opens an empty session, and they add up to home's "to review". ``learn`` includes
+        the learning-step cards that learn-ahead would show.
+        """
+        cards, _, schedules = self.pool(user_id, now=now)
+        soon = now + self.settings.learn_ahead_minutes * 60
+        out: dict[str, dict[str, set[str]]] = {}
+        for card in cards:
+            schedule = schedules.get(card.id)
+            for topic_id in {card.topic_id, card.other_topic_id} - {None}:
+                sets = out.setdefault(topic_id, {"review": set(), "learn": set()})
+                if schedule is not None and schedule["due"] <= now:
+                    sets["review"].add(card.id)
+                if in_mode(card, schedule, "learn") and (
+                        schedule is None or schedule["due"] <= soon):
+                    sets["learn"].add(card.id)
+        return out
+
     def forecast(self, user_id: str, *, days: int = 30, tz_offset_minutes: int = 0,
                  now: float | None = None) -> dict:
         """The profile's review calendar: :func:`forecast` over the cards study would show.
@@ -391,9 +433,11 @@ class StudyPlanner:
                         now=now, tz_offset_minutes=tz_offset_minutes, days=days)
 
     def next(self, user_id: str, *, scope: set[str] | None = None,
+             mode: str | None = None,
              exclude: set[str] | frozenset[str] = frozenset(),
              tz_offset_minutes: int = 0, now: float | None = None) -> Choice:
-        """The next atom for this owner, optionally only from the topics in ``scope``."""
+        """The next atom for this owner, optionally only from the topics in ``scope``
+        and only to review or only to learn (``mode``, see :func:`in_mode`)."""
         import time
 
         now = time.time() if now is None else now
@@ -409,6 +453,7 @@ class StudyPlanner:
         pool = everything if scope is None else [
             a for a in everything
             if a.topic_id in scope or (a.other_topic_id and a.other_topic_id in scope)]
+        pool = [a for a in pool if in_mode(a, pool_schedules.get(a.id), mode)]
         last = self.last_graded(user_id)
         last_passage = next((a.passage_id for a in everything if a.id == last), None)
         since = day_start(now, tz_offset_minutes)
@@ -417,7 +462,8 @@ class StudyPlanner:
         # Reviews done today in the scope, so a topic's ring and "due" row add up; the daily
         # goal of new atoms stays one for the whole day (``new_today`` is not scoped).
         reviewed_today = self.reviewed_since(
-            user_id, since, None if scope is None else {a.id for a in pool})
+            user_id, since,
+            None if scope is None and mode is None else {a.id for a in pool})
         # Interleaving only over everything; a topic's own session keeps teaching order.
         # Seeded by the day's progress, not the clock, so the same state draws the same
         # card: home's "next topic" is the card "Start" opens, and it moves on with a grade.

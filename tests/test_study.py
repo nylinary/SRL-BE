@@ -20,7 +20,7 @@ import os
 import sys
 import tempfile
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -359,7 +359,7 @@ check("a met daily goal still gives new atoms (Р48)",
       met.reason == "new" and met.counts["new_limit"] == 1 and met.counts["new_left"] == 0)
 check("the same state draws the same card",
       planner.next(USER, now=time.time()).atom.id == planner.next(USER, now=time.time()).atom.id)
-from sqlmodel import Session as _S  # noqa: E402
+from sqlmodel import Session as _S, select  # noqa: E402
 
 from gitbook.models import User as _U  # noqa: E402
 with _S(engine) as _s:
@@ -486,6 +486,83 @@ check("a card learnt before today and graded again is one of today's reviews",
 check("…counted in a scope that holds the card, not in one without it (home's topic picker)",
       planner.reviewed_since(USER, since, {old_card}) == 1
       and planner.reviewed_since(USER, since, {"elsewhere"}) == 0)
+
+print("study by topic: review only, learn only (Р52)")
+
+
+def ask(**body):
+    return http.post("/api/study/next", json=body).json()
+
+
+def row(topic_id):
+    return next(t for t in http.get("/api/topics").json()["topics"] if t["id"] == topic_id)
+
+
+current["user"] = User(id=USER, email="t@example.com")
+root_ids = [c.id for c in atoms if c.topic_id == root.id]
+child_ids = [c.id for c in atoms if c.topic_id == child.id]
+check("both topics have cards to test with", len(root_ids) >= 1 and len(child_ids) >= 1)
+# Every card learnt long ago and due; a fresh copy of the schedule is what matters here.
+long_ago = datetime.now(timezone.utc) - timedelta(days=60)
+for cid in root_ids + child_ids:
+    store.record(USER, cid, 4, now=long_ago)
+common = ask()["counts"]["due"]
+check("the root's due_total is what its review session holds",
+      row(root.id)["due_total"] == ask(topic_id=root.id, mode="review")["counts"]["due"] > 0)
+check("…and the topic page says the same",
+      http.get(f"/api/topics/{root.id}").json()["due_total"] == row(root.id)["due_total"])
+r = ask(topic_id=child.id, mode="review")
+mine = r["counts"]["due"]
+check("a child's review holds only its own cards",
+      r["reason"] == "due" and 0 < mine < common and r["counts"]["new_available"] == 0, f"{mine}/{common}")
+seen = set()
+while r["reason"] == "due" and len(seen) < 50:
+    seen.add(r["card"]["id"])
+    if r["card"]["kind"] == "synthesis":
+        http.post(f"/api/study/synthesis/{r['card']['id']}/grade", json={
+            "outcomes": [{"point_id": p["point_id"], "outcome": "good"} for p in r["card"]["checklist"]]})
+    else:
+        store.record(USER, r["card"]["id"], 4)
+    r = ask(topic_id=child.id, mode="review", exclude=[r["card"]["id"]])
+check("reviewed in the topic, they leave the common pool too (8 → 3)",
+      len(seen) == mine and ask()["counts"]["due"] == common - mine,
+      f"{common} - {mine} -> {ask()['counts']['due']}")
+check("…and the topic has nothing to review", row(child.id)["due_total"] == 0)
+check("a review session never turns to new cards", r["reason"] in ("none", "ahead"))
+
+from gitbook.study import in_mode  # noqa: E402
+A = Atom(id="a", topic_id="t", passage_id=None)
+S = Atom(id="s", topic_id="t", passage_id=None, kind="synthesis")
+check("learn takes new cards and first learning steps, not reviews or relearning",
+      in_mode(A, None, "learn") and in_mode(A, {"due": 0, "state": 1}, "learn")
+      and not in_mode(A, {"due": 0, "state": 2}, "learn")
+      and not in_mode(A, {"due": 0, "state": 3}, "learn")
+      and not in_mode(S, {"due": 0, "state": 1}, "learn"))
+check("review takes every scheduled card, no new ones",
+      in_mode(A, {"due": 0, "state": 1}, "review") and in_mode(S, {"due": 0, "state": 0}, "review")
+      and not in_mode(A, None, "review"))
+check("no new card left → learn is empty although reviews are due",
+      row(root.id)["learn_total"] == 0 and row(root.id)["due_total"] > 0
+      and ask(topic_id=root.id, mode="learn")["reason"] == "none")
+with _S(engine) as _s:   # one card becomes new again
+    from gitbook.models import Progress as _P
+    for p in _s.exec(select(_P).where(_P.user_id == USER, _P.question_id == root_ids[0])).all():
+        _s.delete(p)
+    _s.commit()
+r = ask(topic_id=root.id, mode="learn")
+check("learn gives the new card first, though reviews are due",
+      r["reason"] == "new" and r["card"]["id"] == root_ids[0]
+      and row(root.id)["learn_total"] == 1 and row(root.id)["due_total"] > 0)
+store.record(USER, root_ids[0], 3)
+SETTINGS.learn_ahead_minutes = 20
+r = ask(topic_id=root.id, mode="learn")
+check("after one Good it stays in learn until its second step",
+      r["reason"] == "ahead" and r["card"]["id"] == root_ids[0] and row(root.id)["learn_total"] == 1)
+store.record(USER, root_ids[0], 3)
+check("learnt → learn is over", ask(topic_id=root.id, mode="learn")["reason"] == "none"
+      and row(root.id)["learn_total"] == 0)
+check("an unknown mode is refused",
+      http.post("/api/study/next", json={"mode": "x"}).status_code == 422)
 
 print()
 if failures:

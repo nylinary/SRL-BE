@@ -108,6 +108,7 @@ class ProbeIn(BaseModel):
 
 class NextIn(BaseModel):
     topic_id: str | None = None          # study only this topic and its subtopics
+    mode: Literal["review", "learn"] | None = None   # only due cards / only new ones (Р52)
     exclude: list[str] = Field(default_factory=list)   # the card on screen
     tz_offset_minutes: int = Field(0, ge=-14 * 60, le=14 * 60)  # minutes EAST of UTC
 
@@ -394,7 +395,8 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
 
         # The whole subtree's numbers, for a topic shown with its subtopics folded in
         # (the mobile Topics carousel): distinct facts (a fact may sit in several
-        # subtopics) and the cards due across the topic and everything beneath it.
+        # subtopics), and what "Review" and "Learn" would show across the topic and
+        # everything beneath it.
         fact_ids: dict[str, set[str]] = {}
         for topic_id, fact_id in fact_links:
             fact_ids.setdefault(topic_id, set()).add(fact_id)
@@ -403,6 +405,8 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
             for up in ups:
                 kids.setdefault(up, []).append(child)
         below = descendants_map(kids, [t.id for t in rows])
+
+        available = planner.available(user.id, now=now)
 
         def subtree(topic_id: str) -> list[str]:
             return [topic_id, *(s for s in below.get(topic_id, ()) if s != topic_id)]
@@ -420,8 +424,15 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
             "synthesis_card_id": synthesis.get(t.id),
             "progress": progress.get(t.id, {}).get("progress"),
             "facts_total": len(set().union(*(fact_ids.get(x, set()) for x in subtree(t.id)))),
-            "due_total": sum(stats.get(x, {}).get("due", 0) for x in subtree(t.id)),
+            **study_totals(available, subtree(t.id)),
         } for t in rows]}
+
+    def study_totals(available: dict, topic_ids: list[str]) -> dict:
+        """Cards a review / a learn session over these topics would show now (Р52). Sets,
+        because a bridge between two of the topics is one card."""
+        def count(mode: str) -> int:
+            return len(set().union(*(available[t][mode] for t in topic_ids if t in available)))
+        return {"due_total": count("review"), "learn_total": count("learn")}
 
     @router.get("/api/topics/{topic_id}")
     def get_topic(topic_id: str, user: User = Depends(get_current_user)):
@@ -487,6 +498,8 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
                         for i in graph.parents(user.id, topic.id)],
             "children": [{"id": i, "title": titles.get(i, "")}
                          for i in graph.children(user.id, topic.id)],
+            **study_totals(planner.available(user.id, now=time.time()),
+                           [topic.id, *graph.descendants(user.id, topic.id)]),
             "passages": [passage_out(p) for p in passages.list_for_topic(user.id, topic.id)],
             "facts": [{
                 "id": f.id,
@@ -703,7 +716,8 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
                 raise HTTPException(status_code=404, detail="Topic not found")
             scope = {body.topic_id, *graph.descendants(user.id, body.topic_id)}
 
-        choice = planner.next(user.id, scope=scope, exclude=set(body.exclude),
+        choice = planner.next(user.id, scope=scope, mode=body.mode,
+                              exclude=set(body.exclude),
                               tz_offset_minutes=body.tz_offset_minutes)
         out = {"reason": choice.reason, "counts": choice.counts,
                "card": None, "intro": None}

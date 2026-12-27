@@ -92,7 +92,7 @@ reused from another source counts there.
 
 | Method | Path | Auth | Notes |
 |--------|------|:---:|-------|
-| GET | `/api/topics` | 🔐 | Every topic → `{topics:[{id, title, scope, parents[], source_id, position, facts, core_facts, atoms, new, due, learned, synthesis_card_id, progress, facts_total, due_total}]}`. `parents` are `part_of` targets; `learned` = atoms in FSRS `Review` state; `facts`/`due` are the topic's own, `facts_total` (distinct facts) and `due_total` cover the topic and every topic beneath it; `progress` below |
+| GET | `/api/topics` | 🔐 | Every topic → `{topics:[{id, title, scope, parents[], source_id, position, facts, core_facts, atoms, new, due, learned, synthesis_card_id, progress, facts_total, due_total, learn_total}]}`. `parents` are `part_of` targets; `learned` = atoms in FSRS `Review` state; `facts`/`due` are the topic's own, `facts_total` (distinct facts), `due_total` and `learn_total` cover the topic and every topic beneath it: the cards `/api/study/next` with this `topic_id` would show now in `mode` `review` and `learn` (Р52; `GET /api/topics/{id}` has the last two as well). `due` counts atoms and lists only, `due_total` every due card, a bridge under both of its topics; `progress` below |
 | GET | `/api/topics/{id}` | 🔐 | The topic page: `parents[]`/`children[]` (`{id,title}`), `passages[]` (`{id, position, heading, text, html}`, in order — the topic's text), `facts[]`, `synthesis`, `progress` and `related` (below) |
 | GET | `/api/graph` | 🔐 | The knowledge map → `{nodes:[{id, title, source_id, progress, facts, known, started}], edges:[{id, from, to, kind, weight, signals, bridges}], min_weight}`. `part_of` and `prerequisite` edges always; `related` ones from `?min_weight=` up (default `GRAPH_MIN_WEIGHT`, 0.3). `bridges` = live bridge cards on the edge |
 | GET | `/api/graph/history` | 🔐 | The map's timeline → `{times[], topics:{id: [percent, …]}}`: 121 moments (Unix seconds) from the first topic lighting up to now, and each topic's `progress` in whole percent at every one of them. The first moment is all zeros, the last is the map as it is now; topics never lit are absent; both are empty while nothing is learnt. Replayed from `reviews` for today's cards. The moments are spaced by a mix of calendar time and activity, not evenly (`gitbook/history.py`). Cached like `progress` |
@@ -131,12 +131,15 @@ what the weight was made of: `{shared, shared_facts, cosine, llm, reason, weight
 
 | Method | Path | Auth | Notes |
 |--------|------|:---:|-------|
-| POST | `/api/study/next` | 🔐 | Body `{topic_id?, exclude[], tz_offset_minutes}` → `{reason, card, intro, counts}`. Grade an atom, list, toc or bridge card with `POST /api/reviews` (a bridge still locked → `409`), a synthesis card with the endpoint below |
+| POST | `/api/study/next` | 🔐 | Body `{topic_id?, mode?, exclude[], tz_offset_minutes}` → `{reason, card, intro, counts}`. Grade an atom, list, toc or bridge card with `POST /api/reviews` (a bridge still locked → `409`), a synthesis card with the endpoint below |
 | POST | `/api/study/synthesis/{card_id}/grade` | 🔐 | Body `{outcomes:[{point_id, outcome}], easy?}` — every point exactly once, `outcome` ∈ `good`·`weak`·`no_answer`·`no_structure`. → `{card_id, rating, score, progress, points[], toc}`. `400` incomplete/unknown · `404` not a synthesis card of yours · `409` still locked |
 | POST | `/api/study/probe/{event_id}` | 🔐 | Body `{passed}` — the answer to a probe → `{event_id, passed, atoms_graded[]}`. `409` if that event is not `no_answer`/`no_structure` or is already answered. Each probe in the grade response carries `outcome` (which miss it follows) |
 
 - `topic_id` limits the pool to that topic **and its subtopics** (`part_of`, cycle-safe);
   a bridge card is in when **either** of its topics is. `404` if unknown.
+- `mode` (Р52) — `review`: only cards that have a schedule (never a new one); `learn`: only
+  new cards and those in their first learning steps. Omitted: reviews, then new cards.
+  `counts` then cover only the cards of that mode, except `new_today`/`new_left`.
 - `exclude` — the card on screen. `tz_offset_minutes` — minutes **east** of UTC (Moscow
   `180`; that is `-new Date().getTimezoneOffset()`), so the daily goal counts the
   owner's calendar day.
