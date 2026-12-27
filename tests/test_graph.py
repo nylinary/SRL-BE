@@ -500,7 +500,7 @@ check("in the order they were learnt, a parent with its subtopic",
       str(first_lit))
 check("a failed card goes dark again", lines[universal.id][-1] == 0)
 stars = [{"id": t, "x": i * 100.0, "y": i * 50.0, "big": i == 0} for i, t in enumerate(live)]
-video = http.post("/api/graph/video", json={"stars": stars, "theme": "dark"})
+video = http.post("/api/graph/video", json={"stars": stars})
 check("the video is an MP4", video.status_code == 200
       and video.headers["content-type"] == "video/mp4" and video.content[4:8] == b"ftyp")
 check("…a position that is no number → 422", http.post(

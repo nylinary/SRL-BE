@@ -89,7 +89,6 @@ class StarIn(BaseModel):
 
 class SkyVideoIn(BaseModel):
     stars: list[StarIn] = Field(min_length=1, max_length=MAX_STARS)
-    theme: Literal["dark", "light"] = "dark"
 
 
 class PointOutcome(BaseModel):
@@ -669,7 +668,7 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
         lines = graph_view.history(user.id)["topics"]
         if not lines:
             raise HTTPException(status_code=409, detail="Nothing learnt yet")
-        video = render([Star(s.id, s.x, s.y, s.big) for s in body.stars], lines, body.theme)
+        video = render([Star(s.id, s.x, s.y, s.big) for s in body.stars], lines)
         return Response(video, media_type="video/mp4", headers={
             "Content-Disposition": 'attachment; filename="learny-map.mp4"'})
 

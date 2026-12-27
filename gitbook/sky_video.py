@@ -27,10 +27,9 @@ FLASH = 10               # steps of the timeline a star's first flash takes to f
 HOLD_START, HOLD_END = 0.5, 1.5     # seconds of the dark sky and of the finished one
 MAX_STARS = 3000
 
-BG = {"dark": "#0b0b0d", "light": "#ffffff"}
+BG = "#0b0b0d"           # the map is dark in the app's light theme too
 UNLIT = "#7c4dff"
-RING = "#5b3fd6"
-FLASH_INK = {"dark": "#ffd23f", "light": "#ffbf1f"}
+FLASH_INK = "#ffd23f"
 
 # One at a time: an encode takes every core for a few seconds.
 _busy = threading.Lock()
@@ -47,13 +46,13 @@ def replay_seconds(stars: int) -> float:
     return min(10.0, max(1.5, 0.8 * math.sqrt(stars)))
 
 
-def star_colour(lit: float, theme: str) -> str:
+def star_colour(lit: float) -> str:
     if lit <= 0:
         return UNLIT
     t = round(lit * 20) / 20
     dim, yellow = (0x9a, 0x82, 0x2e), (0xff, 0xd2, 0x3f)
-    end = (0xff, 0xec, 0xa0) if theme == "light" else (0xff, 0xff, 0xff)
-    a, b, k = (dim, yellow, t / 0.7) if t <= 0.7 else (yellow, end, (t - 0.7) / 0.3)
+    white = (0xff, 0xff, 0xff)
+    a, b, k = (dim, yellow, t / 0.7) if t <= 0.7 else (yellow, white, (t - 0.7) / 0.3)
     return "#" + "".join(f"{round(p + (q - p) * k):02x}" for p, q in zip(a, b))
 
 
@@ -89,9 +88,9 @@ def place(stars: list[Star]) -> list[tuple[float, float]]:
 
 
 def frame(stars: list[Star], at: list[tuple[float, float]], lines: dict[str, list[int]],
-          step: float, theme: str) -> Image.Image:
+          step: float) -> Image.Image:
     """The sky at ``step`` along the timeline (between two steps, in proportion)."""
-    img = Image.new("RGB", (W, H), BG[theme])
+    img = Image.new("RGB", (W, H), BG)
     lit = []
     for star, (x, y) in zip(stars, at):
         r = (6.0 if star.big else 3.0) * SCALE         # the dot: a topic with subtopics twice as wide
@@ -111,20 +110,16 @@ def frame(stars: list[Star], at: list[tuple[float, float]], lines: dict[str, lis
                 on -= 1
             glow = min(1 - (step - on) / FLASH, step - on + 1, (last - step) / FLASH)
             if glow > 0:
-                _paint(img, x, y, halo * (3 + 2 * glow), FLASH_INK[theme], glow * 0.45)
+                _paint(img, x, y, halo * (3 + 2 * glow), FLASH_INK, glow * 0.45)
         if now >= 0.25:
-            _paint(img, x, y, halo * (2 + now * 2), star_colour(now, theme),
+            _paint(img, x, y, halo * (2 + now * 2), star_colour(now),
                    0.06 + (now - 0.25) * 0.3)
     for x, y, r, now in lit:
-        if theme == "light":
-            _paint(img, x, y, r + SCALE / 2, RING)
-            _paint(img, x, y, r - SCALE / 2, star_colour(now, theme))
-        else:
-            _paint(img, x, y, r, star_colour(now, theme))
+        _paint(img, x, y, r, star_colour(now))
     return img
 
 
-def render(stars: list[Star], lines: dict[str, list[int]], theme: str) -> bytes:
+def render(stars: list[Star], lines: dict[str, list[int]]) -> bytes:
     """The whole video. ``lines`` = ``history()["topics"]``."""
     last = max(len(v) for v in lines.values()) - 1
     at = place(stars)
@@ -140,11 +135,11 @@ def render(stars: list[Star], lines: dict[str, list[int]], theme: str) -> bytes:
             stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         ) as ffmpeg:
             try:
-                first = frame(stars, at, lines, 0, theme).tobytes()
+                first = frame(stars, at, lines, 0).tobytes()
                 for _ in range(round(HOLD_START * FPS)):
                     ffmpeg.stdin.write(first)
                 for i in range(1, moving + 1):
-                    shot = frame(stars, at, lines, last * i / moving, theme).tobytes()
+                    shot = frame(stars, at, lines, last * i / moving).tobytes()
                     ffmpeg.stdin.write(shot)
                 for _ in range(round(HOLD_END * FPS)):
                     ffmpeg.stdin.write(shot)
