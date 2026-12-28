@@ -8,8 +8,8 @@ place that understands that schema:
 - :func:`render_doc` — ProseMirror JSON → HTML (for the study view and list previews)
 - :func:`doc_to_text` — ProseMirror JSON → plain text (search, "has answer?")
 - :func:`doc_to_markdown` — ProseMirror JSON → Markdown (what the AI pipeline reads)
-- :func:`markdown_to_doc` — Markdown → ProseMirror JSON (the GitBook import, and the
-  pipeline's generated cards)
+- :func:`markdown_to_doc` — Markdown → ProseMirror JSON (topic texts, the pipeline's
+  generated cards, the GitBook import)
 - :class:`CardRepository` — CRUD over the ``cards`` table
 """
 
@@ -121,7 +121,7 @@ def render_doc(doc: dict | None) -> str:
 
 _BLOCK_TYPES = {
     "paragraph", "heading", "codeBlock", "blockquote", "listItem", "horizontalRule",
-    "tableCell", "tableHeader", "tableRow",
+    "tableCell", "tableHeader", "tableRow", "hardBreak",
 }
 
 
@@ -299,7 +299,8 @@ def _table_markdown(rows: list, inline) -> list[str]:
         for cell in row.get("content") or []:
             parts = [inline(child.get("content") or [])
                      for child in cell.get("content") or []]
-            cells.append(" ".join(p for p in parts if p).strip())
+            cell_text = " ".join(p for p in parts if p).strip()
+            cells.append(cell_text.replace("  \n", "<br>").replace("|", "\\|"))
         if not cells:
             continue
         out.append("| " + " | ".join(cells) + " |")
@@ -315,7 +316,8 @@ def _inline_tokens_to_pm(tokens: list) -> list:
     for tok in tokens or []:
         kind = tok.get("type")
         if kind == "text":
-            out.append({"type": "text", "text": tok.get("raw", "")})
+            if tok.get("raw"):   # an empty table cell gives "", and TipTap refuses such a node
+                out.append({"type": "text", "text": tok["raw"]})
         elif kind in ("strong", "emphasis", "codespan", "del", "link"):
             if kind == "codespan":
                 out.append({"type": "text", "text": tok.get("raw", ""),
@@ -339,6 +341,28 @@ def _inline_tokens_to_pm(tokens: list) -> list:
         elif tok.get("raw"):
             out.append({"type": "text", "text": tok["raw"]})
     return out
+
+
+_BR = re.compile(r"<br\s*/?>", re.I)
+
+
+def _table_to_pm(rows: list) -> dict:
+    """``table_row`` tokens → a ``table`` node; the first row is the header.
+
+    ``<br>`` breaks the line in a cell, which has no other way to do it. Outside tables
+    it stays text: cards about HTML name tags without backticks.
+    """
+    def cell(tok: dict, kind: str) -> dict:
+        content = [{"type": "hardBreak"} if _BR.fullmatch(node.get("text", ""))
+                   and {"type": "code"} not in node.get("marks", []) else node
+                   for node in _inline_tokens_to_pm(tok.get("children", []))]
+        return {"type": kind, "attrs": {"colspan": 1, "rowspan": 1, "colwidth": None},
+                "content": [{"type": "paragraph", "content": content}]}
+
+    return {"type": "table", "content": [
+        {"type": "tableRow", "content": [cell(tok, "tableCell" if n else "tableHeader")
+                                         for tok in row["children"]]}
+        for n, row in enumerate(rows)]}
 
 
 def _block_token_to_pm(tok: dict) -> dict | None:
@@ -370,6 +394,8 @@ def _block_token_to_pm(tok: dict) -> dict | None:
         if list_type == "orderedList" and start != 1:
             node["attrs"] = {"start": start}
         return node
+    if kind == "table":
+        return _table_to_pm(tok["children"])
     if kind == "thematic_break":
         return {"type": "horizontalRule"}
     if kind in ("blank_line", "block_html"):
@@ -389,7 +415,7 @@ def _blocks_to_pm(tokens: list) -> list:
 
 
 # What may stand between two items of one numbered list; a heading or a rule ends it.
-_ITEM_BODY_TYPES = {"paragraph", "codeBlock", "blockquote", "bulletList"}
+_ITEM_BODY_TYPES = {"paragraph", "codeBlock", "blockquote", "bulletList", "table"}
 
 
 def _rejoin_lists(blocks: list) -> list:
@@ -454,8 +480,79 @@ def _tidy_bold(text: str) -> str:
     return "".join(out) + text[at:]
 
 
+# A table is a header row and, right under it, a row of dashes with as many cells.
+_TABLE_START = (r"^ {0,3}(?=[^\n]*\|)(?P<table_head>[^\n]+)\n"
+                r"(?P<table_rule> {0,3}\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*(?:\|[ \t]*)?)"
+                r"(?:\n|$)")
+# What a row is cut at: a pipe, but not an escaped one or one inside a code span.
+_PIPE = re.compile(r"\\.|\|")
+_PIPE_OR_CODE = re.compile(r"\\.|(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)|\|")
+
+
+def _table_cells(row: str, columns: int) -> list[str]:
+    """``| a | `x | y` | b \\| c |`` → ``["a", "`x | y`", "b | c"]``.
+
+    Strict Markdown cuts a row at the pipe inside `` `str | None` `` too, but people (and
+    models) forget to escape it, so code is kept whole unless only the strict reading
+    gives the table's number of columns.
+    """
+    row = row.strip()
+    row = row[1:] if row.startswith("|") else row
+
+    def split(at_pipe: re.Pattern) -> list[str]:
+        cells, start = [], 0
+        for m in at_pipe.finditer(row):
+            if m.group() == "|":
+                cells.append(row[start:m.start()])
+                start = m.end()
+        if row[start:].strip():   # else it was the closing pipe
+            cells.append(row[start:])
+        return [cell.strip().replace("\\|", "|") for cell in cells]
+
+    cells = split(_PIPE_OR_CODE)
+    if len(cells) != columns and len(strict := split(_PIPE)) == columns:
+        return strict
+    return cells
+
+
+def _parse_table(_block, m: re.Match, state) -> int | None:
+    """mistune's rule for a table; ``None`` leaves the header line to the paragraph.
+
+    Not mistune's own table plugin: that one gives up on the whole table, back to raw
+    pipes, when one row has a cell too many or too few, and keeps the backslash of a pipe
+    escaped inside code.
+    """
+    rule = m["table_rule"]
+    columns = len(re.findall("-+", rule))
+    head = _table_cells(m["table_head"], columns)
+    if "|" not in rule or len(head) != columns:
+        return None
+    rows, pos = [head], m.end()
+    framed = m["table_head"].startswith("|")
+    while pos < state.cursor_max:
+        line = state.get_line(pos)
+        if not (line.lstrip().startswith("|") if framed else "|" in line):
+            break
+        cells = _table_cells(line, columns)
+        if len(cells) > columns:   # nothing is dropped: the rest goes into the last cell
+            cells[columns - 1:] = [" | ".join(cells[columns - 1:])]
+        rows.append(cells + [""] * (columns - len(cells)))
+        pos += len(line)
+    state.append_token({"type": "table", "children": [
+        {"type": "table_row", "children": [{"type": "table_cell", "text": c} for c in row]}
+        for row in rows]})
+    return pos
+
+
+def _tables(md) -> None:
+    """mistune plugin: tables at the top level, in list items and in quotes."""
+    md.block.register("table", _TABLE_START, _parse_table)
+    md.block.insert_rule(md.block.list_rules, "table")
+    md.block.insert_rule(md.block.block_quote_rules, "table")
+
+
 def markdown_to_doc(markdown: str) -> dict:
-    """Best-effort Markdown → ProseMirror JSON, used only by the GitBook importer."""
+    """Markdown → ProseMirror JSON, best effort: an unknown construct stays text."""
     import mistune
 
     class Inline(mistune.InlineParser):
@@ -463,7 +560,7 @@ def markdown_to_doc(markdown: str) -> dict:
             state.src = _tidy_bold(state.src)
             return super().parse(state)
 
-    tokens = mistune.Markdown(renderer=None, inline=Inline())(markdown or "")
+    tokens = mistune.Markdown(renderer=None, inline=Inline(), plugins=[_tables])(markdown or "")
     content = _blocks_to_pm(tokens)
     return {"type": "doc", "content": content or []}
 

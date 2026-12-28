@@ -207,6 +207,83 @@ for same in ("**a** и **b**", "**Декоратор с `if`**", "f(*args, **kwa
     check(f"left alone: {same}", _tidy_bold(same) == same, _tidy_bold(same))
 check("code blocks are not touched", "**a **b" in bold("```\n**a **b\n```"))
 
+print("\nMarkdown tables")
+
+
+def md_html(md):
+    return render_doc(markdown_to_doc(md))
+
+
+def rows(md):
+    """The cells of the first table as HTML: ``[["head", …], ["cell", …], …]``."""
+    table = next(n for n in markdown_to_doc(md)["content"] if n["type"] == "table")
+    return [["".join(render_doc(cell)[3:-4]) for cell in row["content"]] for row in table["content"]]
+
+
+def types(md):
+    return [n["type"] for n in markdown_to_doc(md)["content"]]
+
+
+def table(*lines, rule="| --- | --- |"):
+    return "\n".join([lines[0], rule, *lines[1:]])
+
+
+check("a table", md_html(table("| Город | Код |", "| **Рим** | `FCO` |")) ==
+      "<table><tbody><tr><th><p>Город</p></th><th><p>Код</p></th></tr>"
+      "<tr><td><p><strong>Рим</strong></p></td><td><p><code>FCO</code></p></td></tr></tbody></table>",
+      md_html(table("| Город | Код |", "| **Рим** | `FCO` |")))
+check("cells have TipTap attrs", markdown_to_doc(table("| a | b |"))["content"][0]["content"][0]["content"][0]
+      == {"type": "tableHeader", "attrs": {"colspan": 1, "rowspan": 1, "colwidth": None},
+          "content": [{"type": "paragraph", "content": [{"type": "text", "text": "a"}]}]})
+check("text around it, no blank lines", types(table("До:\n| a | b |", "| 1 | 2 |", "После")) ==
+      ["paragraph", "table", "paragraph"], str(types(table("До:\n| a | b |", "| 1 | 2 |", "После"))))
+check("a blank line ends it", types(table("| a | b |", "| 1 | 2 |", "", "| c |")) == ["table", "paragraph"])
+check("an empty corner", rows(table("| | A | B |", "| x | 1 | |", rule="|---|---|---|")) ==
+      [["", "A", "B"], ["x", "1", ""]])
+check("no outer pipes", rows("a | b\n--- | ---\n1 | 2\nконец") == [["a", "b"], ["1", "2"]])
+check("alignment marks are accepted", rows(table("|a|b|", "|1|2|", rule="|:--|:-:|")) == [["a", "b"], ["1", "2"]])
+check("one column", rows("| a |\n|---|\n| 1 |") == [["a"], ["1"]])
+check("a header alone", rows("| a | b |\n|---|---|") == [["a", "b"]])
+check("Windows line ends", rows("| a | b |\r\n|---|---|\r\n| 1 | 2 |\r\n") == [["a", "b"], ["1", "2"]])
+
+check("a pipe in code does not cut the cell", rows(table("| Тип | `x | y` |", "| `int | str` | 1 |")) ==
+      [["Тип", "<code>x | y</code>"], ["<code>int | str</code>", "1"]])
+check("an escaped pipe, in code too", rows(table("| a \\| b | c |", "| `x \\| y` | 1 |")) ==
+      [["a | b", "c"], ["<code>x | y</code>", "1"]])
+check("unless only cutting inside code gives the columns", rows(table("| a | b |", "| 5` | 7` |")) ==
+      [["a", "b"], ["5`", "7`"]])
+check("a missing cell is empty", rows(table("| a | b |", "| 1 |")) == [["a", "b"], ["1", ""]])
+check("an extra cell joins the last one", rows(table("| a | b |", "| 1 | 2 | 3 |")) == [["a", "b"], ["1", "2 | 3"]])
+check("GitBook bold in a cell", rows(table("| **a **`b` | c |")) == [["<strong>a</strong> <code>b</code>", "c"]])
+check("an empty cell has no empty text node, which TipTap refuses",
+      markdown_to_doc(table("| | b |"))["content"][0]["content"][0]["content"][0]["content"]
+      == [{"type": "paragraph", "content": []}])
+check("<br> breaks the line in a cell", rows(table("| a | b |", "| 1<br>2 | `<br>` |"))[1] ==
+      ["1<br>2", "<code>&lt;br&gt;</code>"])
+check("<br> stays text elsewhere", md_html("Что делает <br>?") == "<p>Что делает &lt;br&gt;?</p>")
+
+inside = markdown_to_doc("1. раз:\n\n   | a | b |\n   |---|---|\n   | 1 | 2 |\n\n2. два")
+check("inside a list item", [n["type"] for n in inside["content"][0]["content"][0]["content"]] ==
+      ["paragraph", "table"], str(inside))
+check("not indented under its number, it stays in the item", markdown_to_doc(
+    "1. раз:\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n2. два") == inside)
+check("inside a quote", md_html("> | a |\n> |---|\n> | 1 |").startswith("<blockquote><table>"))
+
+check("pipes in a sentence are text", types("Или a | b, или `c | d`.") == ["paragraph"])
+check("a line under a sentence with a pipe is a heading", types("a | b\n---") == ["heading"])
+check("a rule with another number of cells is text", types("| a | b |\n|---|") == ["paragraph"])
+check("a table in a code block is code", types("```\n| a | b |\n|---|---|\n```") == ["codeBlock"])
+
+for name, md in {
+    "plain": table("| | `x \\| y` |", "| **a** b | 1<br>2 |"),
+    "in a list": "- a\n\n  | a | b |\n  |---|---|\n  | 1 | |\n- b",
+}.items():
+    tdoc = markdown_to_doc(md)
+    check(f"survives html, {name}", html_to_doc(render_doc(tdoc)) == tdoc, render_doc(tdoc))
+    check(f"survives markdown, {name}", markdown_to_doc(doc_to_markdown(tdoc)) == tdoc, doc_to_markdown(tdoc))
+check("a broken line does not glue words in search", doc_to_text(markdown_to_doc(
+    table("| a | b |", "| раз<br>два | 3 |"))) == "a b раз два 3")
+
 print()
 if failures:
     print(f"{len(failures)} check(s) failed")

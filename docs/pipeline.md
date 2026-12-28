@@ -91,6 +91,16 @@ separate, and a list that starts at another number keeps it as `attrs.start`.
 Bold is repaired the same way: `**text **` (GitBook's habit) becomes `**text** `, because
 Markdown shows the asterisks when a space sits inside the markers.
 
+## Tables
+
+`content.markdown_to_doc` reads pipe tables (since 28.12, Р60) in topic texts and in cards, also
+inside list items and quotes. The rule is our own, not mistune's `table` plugin: that one turns
+the whole table back into raw text when a row has a cell too many or too few, and keeps the
+backslash of a pipe escaped inside code. What counts as a table, with the edge cases, is in
+[logic.md](logic.md) § 4. `doc_to_markdown` writes the same table back with pipes escaped and
+line breaks as `<br>`, so a table survives the trip into a prompt and back. The prompts do not
+ask for tables; when a model writes one, it shows as a table.
+
 ## Step 7b: lists of details (Р27)
 
 Step 6 declines, on purpose, to card a fact that is one item of a list — "what does
