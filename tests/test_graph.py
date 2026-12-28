@@ -82,6 +82,10 @@ check("a subtopic is a quarter of the way round after a quarter of its time",
       math.isclose(_quarter[1][0], _now[0][0], abs_tol=1e-6)
       and math.isclose(_quarter[1][1], _now[0][1] + _radius, abs_tol=1e-6))
 check("…and back after all of it", math.dist(_now[1], _round[1]) < 1e-6)
+_other = turned([_sun, _moon._replace(spin=-1)], _at, 10)[1]
+check("…or the other way round, in a system that turns so (Р59)",
+      math.isclose(_other[0], _quarter[1][0], abs_tol=1e-6)
+      and math.isclose(_other[1], _now[0][1] - _radius, abs_tol=1e-6))
 
 print("walking part_of")
 tree = {"root": ["a", "b"], "a": ["a1"], "a1": ["root"]}       # a cycle back to root
@@ -516,7 +520,7 @@ check("in the order they were learnt, a parent with its subtopic",
       str(first_lit))
 check("a failed card goes dark again", lines[universal.id][-1] == 0)
 stars = [{"id": t, "x": i * 100.0, "y": i * 50.0, "big": i == 0} for i, t in enumerate(live)]
-stars[1] |= {"x": 0.0, "y": 0.0, "r": 40.0, "a": 1.0, "t": 30.0}      # goes round the first
+stars[1] |= {"x": 0.0, "y": 0.0, "r": 40.0, "a": 1.0, "t": 30.0, "spin": -1}      # goes round the first
 video = http.post("/api/graph/video", json={"stars": stars})
 check("the video is an MP4", video.status_code == 200
       and video.headers["content-type"] == "video/mp4" and video.content[4:8] == b"ftyp")

@@ -42,7 +42,8 @@ class Star(NamedTuple):
     big: bool
     r: float = 0.0       # it goes round (x, y) this far out (0 = stands still)…
     a: float = 0.0       # …from this angle…
-    t: float = 60.0      # …once in this many seconds
+    t: float = 60.0      # …once in this many seconds…
+    spin: int = 1        # …clockwise, or the other way at -1
 
 
 def replay_seconds(stars: int) -> float:
@@ -97,7 +98,7 @@ def turned(stars: list[Star], at: list[tuple[float, float, float]],
     """Where the stars stand after ``seconds`` of going round."""
     out = []
     for star, (x, y, r) in zip(stars, at):
-        angle = star.a + seconds / star.t * math.tau
+        angle = star.a + star.spin * seconds / star.t * math.tau
         out.append((x + math.cos(angle) * r, y + math.sin(angle) * r) if r else (x, y))
     return out
 

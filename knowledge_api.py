@@ -85,10 +85,12 @@ class StarIn(BaseModel):
     x: float = Field(ge=-1e6, le=1e6, allow_inf_nan=False)
     y: float = Field(ge=-1e6, le=1e6, allow_inf_nan=False)
     big: bool = False   # a topic with subtopics
-    # A star that goes round (x, y): how far out, the angle it starts at, seconds a round.
+    # A star that goes round (x, y): how far out, the angle it starts at, seconds a round,
+    # clockwise or, at -1, the other way.
     r: float = Field(default=0, ge=0, le=1e6, allow_inf_nan=False)
     a: float = Field(default=0, ge=-1e3, le=1e3, allow_inf_nan=False)
     t: float = Field(default=60, ge=1, le=1e6, allow_inf_nan=False)
+    spin: Literal[1, -1] = 1
 
 
 class SkyVideoIn(BaseModel):
@@ -679,7 +681,7 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
         lines = graph_view.history(user.id)["topics"]
         if not lines:
             raise HTTPException(status_code=409, detail="Nothing learnt yet")
-        video = render([Star(s.id, s.x, s.y, s.big, s.r, s.a, s.t) for s in body.stars], lines)
+        video = render([Star(s.id, s.x, s.y, s.big, s.r, s.a, s.t, s.spin) for s in body.stars], lines)
         return Response(video, media_type="video/mp4", headers={
             "Content-Disposition": 'attachment; filename="learny-map.mp4"'})
 
