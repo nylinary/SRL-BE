@@ -438,6 +438,12 @@ check("…the shared fact knows it is in two topics",
 check("…the synthesis card and its points (Р24 flag)",
       detail["synthesis"] and all("has_live_atom" in p for p in detail["synthesis"]["points"]))
 check("…the child topic", [c["id"] for c in detail["children"]] == [child.id])
+shelf, second, first = (topics.create(USER, title=t, position=p)
+                        for t, p in (("Полка", 1.0), ("Вторая", 3.0), ("Первая", 2.0)))
+for t in (second, first):
+    graph.upsert_edge(USER, from_topic_id=t.id, to_topic_id=shelf.id, kind="part_of")
+check("…its subtopics in the catalogue's order, whichever was linked first",
+      [c["id"] for c in http.get(f"/api/topics/{shelf.id}").json()["children"]] == [first.id, second.id])
 
 atom_id = first_pick.atom.id
 r = http.get(f"/api/atoms/{atom_id}")

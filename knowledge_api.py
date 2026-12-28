@@ -445,6 +445,7 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
         if topic is None:
             raise HTTPException(status_code=404, detail="Not found")
         titles = {t.id: t.title for t in topics.list(user.id)}
+        kids = set(graph.children(user.id, topic.id))
         schedules = store.schedules(user.id)
 
         with Session(engine) as session:
@@ -501,8 +502,8 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
             "source_id": topic.source_id,
             "parents": [{"id": i, "title": titles.get(i, "")}
                         for i in graph.parents(user.id, topic.id)],
-            "children": [{"id": i, "title": titles.get(i, "")}
-                         for i in graph.children(user.id, topic.id)],
+            # In the catalogue's order, which `titles` keeps: the edges have none of their own.
+            "children": [{"id": i, "title": title} for i, title in titles.items() if i in kids],
             **study_totals(planner.available(user.id, now=time.time()),
                            [topic.id, *graph.descendants(user.id, topic.id)]),
             "passages": [passage_out(p) for p in passages.list_for_topic(user.id, topic.id)],
