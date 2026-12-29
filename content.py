@@ -64,6 +64,48 @@ def _render_text(node: dict) -> str:
     return text
 
 
+# A picture drawn as text: a ```diagram block holding an <svg>. Its colours are the names
+# of the app's palette ("$text"), so one drawing suits both themes: the phone app puts the
+# theme's colour in (mobile/src/ui/diagram.tsx), a browser takes the fallback after the comma.
+DIAGRAM = "diagram"
+_DIAGRAM_COLOURS = {
+    "bg": "#ffffff", "surface": "#ffffff", "surface2": "#f3f1f8", "line": "#e7e4ef",
+    "lineStrong": "#d6d1e3", "text": "#15131c", "dim": "#5d5a68", "faint": "#97939f",
+    "accent": "#7c4dff", "accentInk": "#6a3cf0", "gold": "#ffbf1f", "goldInk": "#8a5f00",
+    "onGold": "#1a1400", "good": "#2fbf71", "bad": "#ef5a5a", "warn": "#ff8a3d",
+}
+
+
+def _diagram(node: dict) -> tuple[str, str] | None:
+    """The (svg, title) of a ``diagram`` code block; ``None`` when it is no such block or
+    its SVG does not parse, and then it shows as the code it is."""
+    from xml.etree import ElementTree
+
+    if (node.get("type") != "codeBlock"
+            or (node.get("attrs") or {}).get("language") != DIAGRAM):
+        return None
+    svg = _node_text(node).strip()
+    if "<!" in svg:   # no doctype, no entities: nothing here for the parser to expand
+        return None
+    try:
+        root = ElementTree.fromstring(svg)
+    except ElementTree.ParseError:
+        return None
+    ns = "{http://www.w3.org/2000/svg}"
+    if root.tag != ns + "svg":   # without the namespace a browser draws nothing
+        return None
+    return svg, " ".join((root.findtext(ns + "title") or "").split())
+
+
+def _render_diagram(svg: str, title: str) -> str:
+    from urllib.parse import quote
+
+    svg = re.sub(r"\$([a-zA-Z0-9]+)", lambda m: f"var(--{m[1]},{_DIAGRAM_COLOURS[m[1]]})"
+                 if m[1] in _DIAGRAM_COLOURS else m[0], svg)
+    return (f'<img class="diagram" src="data:image/svg+xml,{quote(svg, safe="/:=,()-;. ")}" '
+            f'alt="{_html.escape(title, quote=True)}">')
+
+
 def _render_node(node: dict) -> str:
     kind = node.get("type")
     if kind == "text":
@@ -71,6 +113,8 @@ def _render_node(node: dict) -> str:
 
     attrs = node.get("attrs", {})
     if kind == "codeBlock":
+        if diagram := _diagram(node):
+            return _render_diagram(*diagram)
         lang = attrs.get("language") or ""
         cls = f' class="language-{_html.escape(lang, quote=True)}"' if lang else ""
         return f"<pre><code{cls}>{_html.escape(_node_text(node))}</code></pre>"
@@ -136,6 +180,11 @@ def doc_to_text(doc: dict | None) -> str:
         if node.get("type") == "text":
             parts.append(node.get("text", ""))
             return
+        if diagram := _diagram(node):   # its title, not its source
+            parts.append(diagram[1] + "\n")
+            return
+        if node.get("type") == "image":
+            parts.append((node.get("attrs") or {}).get("alt") or "")
         for child in node.get("content", []):
             walk(child)
         if node.get("type") in _BLOCK_TYPES:
@@ -216,9 +265,12 @@ def doc_to_markdown(doc: dict | None) -> str:
             if node.get("type") == "hardBreak":
                 spans.append(("  \n", []))
                 continue
+            if node.get("type") == "image":
+                spans.append((_image_markdown(node), []))
+                continue
             text = node.get("text", "")
             if not text:
-                # An inline node we do not know (an image, say): keep any text it holds.
+                # An inline node we do not know: keep any text it holds.
                 text = _node_text(node)
             marks = sorted(node.get("marks", []) or [],
                            key=lambda m: NESTING.get(m.get("type"), 9))
@@ -270,11 +322,7 @@ def doc_to_markdown(doc: dict | None) -> str:
         if kind == "horizontalRule":
             return ["---"]
         if kind == "image":
-            attrs = node.get("attrs") or {}
-            src = attrs.get("src") or ""
-            # Inline base64 would bury the prompt in megabytes of data URL.
-            label = attrs.get("alt") or "image"
-            return [f"![{label}]({'<data>' if src.startswith('data:') else src})"]
+            return [_image_markdown(node)]
         if kind == "text":
             return [pad + inline([node])]
 
@@ -289,6 +337,13 @@ def doc_to_markdown(doc: dict | None) -> str:
         if rendered:
             blocks.append("\n".join(rendered))
     return "\n\n".join(b for b in blocks if b.strip())
+
+
+def _image_markdown(node: dict) -> str:
+    attrs = node.get("attrs") or {}
+    src = attrs.get("src") or ""
+    # Inline base64 would bury the prompt in megabytes of data URL.
+    return f"![{attrs.get('alt') or 'image'}]({'<data>' if src.startswith('data:') else src})"
 
 
 def _table_markdown(rows: list, inline) -> list[str]:
@@ -334,6 +389,10 @@ def _inline_tokens_to_pm(tokens: list) -> list:
                 else:
                     marks.append({"type": mark})
             out.extend(children)
+        elif kind == "image":
+            out.append({"type": "image", "attrs": {
+                "src": tok.get("attrs", {}).get("url", ""),
+                "alt": "".join(_node_text(n) for n in _inline_tokens_to_pm(tok.get("children", [])))}})
         elif kind in ("linebreak", "softbreak"):
             out.append({"type": "text", "text": " "})
         elif tok.get("children"):

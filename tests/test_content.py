@@ -284,6 +284,30 @@ for name, md in {
 check("a broken line does not glue words in search", doc_to_text(markdown_to_doc(
     table("| a | b |", "| раз<br>два | 3 |"))) == "a b раз два 3")
 
+print("\nPictures and diagrams")
+SVG = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">\n<title>Брокер &amp; "диск"</title>\n\n'
+       '<rect width="5" height="5" fill="$accent" stroke="$nope"/></svg>')
+ddoc = markdown_to_doc(f"До\n\n```diagram\n{SVG}\n```\n\nпосле")
+dhtml = render_doc(ddoc)
+check("a diagram is a picture", '<img class="diagram" src="data:image/svg+xml,' in dhtml and "<pre>" not in dhtml, dhtml)
+from urllib.parse import unquote  # noqa: E402
+drawn = unquote(dhtml.split('svg+xml,')[1].split('" alt')[0])
+check("its colours have a fallback for a browser", 'fill="var(--accent,#7c4dff)"' in drawn, drawn)
+check("an unknown colour name is left alone", 'stroke="$nope"' in drawn)
+check("its title is the picture's description", 'alt="Брокер &amp; &quot;диск&quot;"' in dhtml, dhtml)
+check("search sees the title, not the source", doc_to_text(ddoc) == 'До Брокер & "диск" после', doc_to_text(ddoc))
+check("survives markdown", markdown_to_doc(doc_to_markdown(ddoc)) == ddoc, doc_to_markdown(ddoc))
+for name, bad in {"broken": "<svg", "no namespace": "<svg/>", "with a doctype": "<!DOCTYPE x>" + SVG,
+                  "not svg": "a -> b"}.items():
+    check(f"a diagram {name} shows as code", md_html(f"```diagram\n{bad}\n```").startswith("<pre>"))
+check("svg in another code block stays code", md_html(f"```xml\n{SVG}\n```").startswith("<pre>"))
+
+pic = markdown_to_doc("Вот ![схема `x`](https://e.org/a.png) тут")
+check("a picture by its address", render_doc(pic) ==
+      '<p>Вот <img src="https://e.org/a.png" alt="схема x"> тут</p>', render_doc(pic))
+check("a picture survives markdown", "![схема x](https://e.org/a.png)" in doc_to_markdown(pic), doc_to_markdown(pic))
+check("an answer that is only a picture is an answer", doc_to_text(markdown_to_doc("![a](/b.png)")) == "a")
+
 print()
 if failures:
     print(f"{len(failures)} check(s) failed")
