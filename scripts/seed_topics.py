@@ -10,6 +10,7 @@ A top-level node with ``"parent": "<existing topic title>"`` adds its ``children
 that topic of the account (and its source) instead of creating a new root; a child whose
 title the account already has is skipped.
 A root whose title the account already has gets its children added under it.
+A node should carry ``description``: one short sentence under the title (Р69).
 A node may carry ``text``: the topic's intro (its passage) verbatim; without it the
 passage is the cards joined together. ``-`` instead of a file reads the JSON from stdin,
 so data that must not sit in this public repo can be piped in.
@@ -222,7 +223,8 @@ def main(email: str, data: dict) -> None:
     def add(node: dict, source_id: str, parent_id: str | None) -> int:
         nonlocal position
         position += 1
-        topic = topics.create(uid, title=node["title"], source_id=source_id, position=position)
+        topic = topics.create(uid, title=node["title"],
+                              description=node.get("description", ""), source_id=source_id, position=position)
         if parent_id:
             graph.upsert_edge(uid, from_topic_id=topic.id, to_topic_id=parent_id,
                               kind="part_of", weight=1.0)

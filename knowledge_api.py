@@ -431,6 +431,7 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
             "id": t.id,
             "title": t.title,
             "scope": t.scope,
+            "description": t.description,
             "parents": parents.get(t.id, []),
             "source_id": t.source_id,
             "position": t.position,
@@ -514,6 +515,7 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
             "id": topic.id,
             "title": topic.title,
             "scope": topic.scope,
+            "description": topic.description,
             "source_id": topic.source_id,
             "parents": [{"id": i, "title": titles.get(i, "")}
                         for i in graph.parents(user.id, topic.id)],
@@ -759,6 +761,7 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
                 above = [topics.get(user.id, i) for i in graph.path(user.id, topic.id)]
                 out["intro"] = {
                     "topic_id": topic.id, "title": topic.title, "scope": topic.scope,
+                    "description": topic.description,
                     "path": [{"id": t.id, "title": t.title} for t in above if t is not None],
                     "passages": [passage_out(p)
                                  for p in passages.list_for_topic(user.id, topic.id)],

@@ -78,7 +78,9 @@ class Topic(SQLModel, table=True):
     """A node of the topic graph.
 
     ``scope`` is one or two sentences saying what belongs to the topic and what does
-    not — it is what keeps the AI's later splits from drifting. ``depth_status`` says
+    not — it is what keeps the AI's later splits from drifting. ``description`` is for the
+    owner: one short sentence under the title (Р69), '' where nobody wrote one.
+    ``depth_status`` says
     whether the topic still wants splitting (``open``), has stopped yielding new facts
     (``saturated``), or is small enough to be a single card (``leaf``).
     """
@@ -97,6 +99,9 @@ class Topic(SQLModel, table=True):
     user_id: str = Field(default="", index=True)
     title: str = Field(default="", index=True)
     scope: str = Field(default="", sa_column=Column(Text, nullable=False))
+    description: str = Field(
+        default="", sa_column=Column(Text, nullable=False, server_default="")
+    )
     language: str = "ru"
     embedding: list[float] | None = Field(
         default=None, sa_column=Column(Vector(EMBEDDING_DIM), nullable=True)

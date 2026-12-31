@@ -169,7 +169,9 @@ def main(src_email: str, dst_email: str, password: str, strings: dict[str, str],
         for t in topics:
             insert(c, "topics", {
                 "id": remap(t["id"]), "user_id": dst, "title": tr(t["title"]),
-                "scope": tr(t["scope"]), "language": "en", "embedding": t["emb"],
+                "scope": tr(t["scope"]),
+                # Not translated yet: empty is better than Russian in an English account.
+                "description": strings.get(t["description"], ""), "language": "en", "embedding": t["emb"],
                 "depth_status": t["depth_status"], "visibility": t["visibility"],
                 "source_id": remap(t["source_id"]), "position": t["position"],
                 "created_at": t["created_at"], "updated_at": t["updated_at"]},

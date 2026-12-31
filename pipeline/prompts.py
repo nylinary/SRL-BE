@@ -56,6 +56,11 @@ cover. Rules:
   not merely a separate paragraph. Set `parent` to the parent's exact title;
 - `scope` must say what belongs AND what does not. It is what keeps later steps from
   drifting outside the material;
+- `description` is for the learner and stands under the title on the topic's screen. One
+  plain sentence of 8 to 16 words: what they will understand or be able to do. For a topic
+  with subtopics it covers all of them. Do not repeat the title, do not list what is left
+  out, do not advertise. Good: "Разберёшься, как словарь находит значение за O(1) и что
+  происходит при коллизиях.";
 - `expected_facts` is how many separate, memorisable facts the text supports for that
   topic. Count, do not guess round numbers;
 - if the material is really one topic, return exactly one. A single topic is a valid

@@ -103,12 +103,13 @@ class TopicRepository:
         self.engine = engine
 
     def create(self, user_id: str, *, title: str, scope: str = "",
-               language: str = "ru", embedding: list[float] | None = None,
+               description: str = "", language: str = "ru", embedding: list[float] | None = None,
                source_id: str | None = None, depth_status: str = "open",
                position: float | None = None) -> Topic:
         now = time.time()
         row = Topic(
             id=_new_id(), user_id=user_id, title=title.strip(), scope=scope.strip(),
+            description=description.strip(),
             language=language, embedding=embedding, source_id=source_id,
             depth_status=depth_status,
             position=now if position is None else float(position),
@@ -185,8 +186,8 @@ class TopicRepository:
             row = session.get(Topic, topic_id)
             if row is None or row.user_id != user_id:
                 return None
-            for field in ("title", "scope", "language", "embedding",
-                          "depth_status", "visibility", "position"):
+            for field in ("title", "scope", "description", "language",
+                          "embedding", "depth_status", "visibility", "position"):
                 if field in data and data[field] is not None:
                     setattr(row, field, data[field])
             row.updated_at = time.time()

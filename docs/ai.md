@@ -19,6 +19,7 @@ from pydantic import BaseModel
 class TopicPlan(BaseModel):
     title: str
     scope: str
+    description: str
     expected_facts: int
 
 plan = get_llm(settings).ask("plan", TopicPlan, "Split this document into topics…",

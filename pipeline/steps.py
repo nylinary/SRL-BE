@@ -258,6 +258,10 @@ def reuse_topics(ctx: Context, source, plan: TopicPlan) -> list[Topic]:
     for planned in order:
         embedding = ctx.embed(f"{planned.title}. {planned.scope}")
         topic = _reuse_or_judge(ctx, planned, embedding, plan.language, source.id)
+        if planned.description and not topic.description:
+            # A topic from before Р69: its own words stay, an empty place is filled.
+            topic = ctx.topics.update(ctx.user_id, topic.id,
+                                      {"description": planned.description}) or topic
         by_title[planned.title] = topic
 
     for planned in order:
@@ -304,7 +308,7 @@ def _reuse_or_judge(ctx: Context, planned, embedding, language: str,
 
     return ctx.topics.create(
         ctx.user_id, title=planned.title, scope=planned.scope,
-        language=language, embedding=embedding, source_id=source_id,
+        description=planned.description, language=language, embedding=embedding, source_id=source_id,
         depth_status="open",
     )
 

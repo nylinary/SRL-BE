@@ -24,6 +24,12 @@ class PlannedTopic(BaseModel):
     scope: str = Field(
         description="One or two sentences: what belongs to this topic and what does not"
     )
+    # Optional only for plans stored before Р69; the prompt always asks for it.
+    description: str = Field(
+        default="",
+        description="One short sentence for the learner, shown under the title: what they "
+                    "will understand or be able to do after this topic",
+    )
     expected_facts: int = Field(
         description="How many separate facts this topic plausibly holds, from the text"
     )

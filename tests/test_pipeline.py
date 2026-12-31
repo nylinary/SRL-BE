@@ -96,6 +96,7 @@ ANSWERS = {
         "language": "ru",
         "topics": [
             {"title": "Декораторы", "scope": "Что такое декоратор и как работает.",
+             "description": "Поймёшь, как обернуть функцию, не меняя её кода.",
              "expected_facts": 4, "parent": None},
             {"title": "Асинхронные декораторы", "scope": "Декораторы для корутин.",
              "expected_facts": 2, "parent": "Декораторы"},
@@ -297,6 +298,8 @@ parent = next(t for t in topics if t.title == "Декораторы")
 child = next(t for t in topics if t.title == "Асинхронные декораторы")
 check("the plan's parent became a part_of edge",
       ctx.graph.parents(USER, child.id) == [parent.id])
+check("the topic's description was stored",
+      parent.description == "Поймёшь, как обернуть функцию, не меняя её кода.")
 check("the topic's scope was stored", parent.scope.startswith("Что такое декоратор"))
 check("the source language was stored", parent.language == "ru")
 

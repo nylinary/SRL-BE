@@ -99,7 +99,7 @@ which is how overlap between topics is recorded rather than guessed.
 | Table | Columns | Meaning |
 |---|---|---|
 | `sources` | `id` (PK), **`user_id`**, `kind` (`upload`/`text`/`pdf`/`legacy_card`), `title`, `text` (`TEXT`), `meta` (JSONB), `created_at` | the raw material a topic tree was built from |
-| `topics` | `id` (PK), **`user_id`**, `title` (indexed), `scope` (`TEXT`), `language`, `embedding` (`vector(384)`), `depth_status` (`open`/`saturated`/`leaf`), `visibility`, `source_id`, `position`, `created_at`, `updated_at` | a node of the topic graph |
+| `topics` | `id` (PK), **`user_id`**, `title` (indexed), `scope` (`TEXT`), `description` (`TEXT`), `language`, `embedding` (`vector(384)`), `depth_status` (`open`/`saturated`/`leaf`), `visibility`, `source_id`, `position`, `created_at`, `updated_at` | a node of the topic graph |
 | `topic_edges` | `id` (PK), **`user_id`**, `from_topic_id`, `to_topic_id`, `kind` (`part_of`/`related`/`prerequisite`), `weight` (`REAL`, indexed), `signals` (JSONB), `created_at` | a weighted link; `(from, to, kind)` is unique (`uq_topic_edges_pair`). A `related` edge is symmetric and stored once, the smaller id as `from`; its `signals` are `{shared, shared_facts, cosine, llm, reason, weights}` (pipeline step 9) |
 | `passages` | `id` (PK), **`user_id`**, `topic_id`, `position`, `text` (`TEXT`), `source_id`, `source_span` (JSONB), `created_at` | a meaningful chunk of a topic's text — what facts are extracted from |
 | `facts` | `id` (PK), **`user_id`**, `statement` (`TEXT`), `passage_id`, `embedding` (`vector(384)`), `importance` (`core`/`detail`), `created_at` | one atomic statement — the unit of memory |
@@ -109,7 +109,8 @@ which is how overlap between topics is recorded rather than guessed.
 | `jobs` | `id` (PK), **`user_id`**, `kind`, `payload` (JSONB), `status`, `attempts`, `error`, `created_at`, `started_at`, `finished_at` | two kinds of row: a **step** of the pipeline (`plan`, `split`, `facts` …) — the run log the steps consult to resume — and a **run** (`kind='run'`, `payload.source_id`): the queue the jobs worker claims. See [pipeline.md](pipeline.md#running-it-from-the-api) |
 
 **`scope`** (1–2 sentences: what belongs to the topic and what does not) is what keeps the
-AI's later splits from drifting. **`importance`** separates what must be known (`core`)
+AI's later splits from drifting. **`description`** is one short sentence for the owner, shown
+under the title (Р69; `''` = none). **`importance`** separates what must be known (`core`)
 from what fills a topic in (`detail`), so a long tail of details cannot drag a topic's
 progress down. **`probe_passed`** records what happened after a structural miss, when the
 atom's own question is shown — that is what separates a structural gap from a knowledge gap.
