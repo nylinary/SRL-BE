@@ -28,7 +28,7 @@ HOLD_START, HOLD_END = 0.5, 1.5     # seconds of the dark sky and of the finishe
 MAX_STARS = 3000
 
 BG = "#0b0b0d"           # the map is dark in the app's light theme too
-UNLIT = "#43298c"
+UNLIT = "#5a38ba"
 FLASH_INK = "#ffd23f"
 FRESH_INK = "#a98bff"    # a topic just added
 POP, FRESH = 0.5, 1.0    # seconds it takes to come out, and its light to fade
