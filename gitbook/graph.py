@@ -42,7 +42,7 @@ from datetime import datetime, timezone
 from fsrs import State
 from sqlmodel import Session, func, select
 
-from .history import pace
+from .history import batches, pace
 from .knowledge import CardPoint, Fact, FactTopic, Topic, TopicEdge
 from .models import Card, Review
 
@@ -118,7 +118,7 @@ class GraphService:
         self.store = store
         self.settings = settings
         self._cache: dict[str, tuple[float, float, dict, dict]] = {}
-        self._history: dict[str, tuple[float, float, dict]] = {}
+        self._history: dict[str, tuple[float, tuple[float, int], dict]] = {}
         self._lock = threading.Lock()
 
     # ------------------------------------------------------------- structure
@@ -285,17 +285,22 @@ class GraphService:
     # --------------------------------------------------------------- history
 
     def history(self, user_id: str) -> dict:
-        """The map's timeline: ``{times, topics}`` (``gitbook/history.py``).
+        """The map's timeline: ``{times, topics, added, seconds}`` (``gitbook/history.py``).
 
-        ``times`` are the moments of the frames, from the first topic lighting up to now;
+        ``times`` are the moments of the frames, from the first topic added to now;
         ``topics`` is ``{topic_id: [progress in % at each of them]}`` for the topics that
-        were lit at any. Frame 0 is the sky before anything was learnt. Both are empty
-        while nothing has been learnt. Cached like ``progress``.
+        were lit at any. ``added`` = ``[{from, to, topics}]``: the topics that came together
+        and the stretch of the track, 0 to 1, on which they appear; every topic is in one.
+        ``seconds`` is how long the replay runs. Frame 0 is the empty sky. All are empty while
+        nothing has been learnt. Cached like ``progress``, and until a topic is added or removed.
 
         It follows the cards as they are today: answers to cards since deleted or archived
         are not in it, so the last frame is the map as it is now.
         """
-        stamp, last = time.time(), self._last_graded_at(user_id)
+        with Session(self.engine) as session:
+            topics = session.exec(select(func.count()).select_from(Topic).where(
+                Topic.user_id == user_id)).one()
+        stamp, last = time.time(), (self._last_graded_at(user_id), topics)
         with self._lock:
             hit = self._history.get(user_id)
         if hit is not None and hit[1] == last \
@@ -322,11 +327,13 @@ class GraphService:
         steps = [s for s in self.store.replay(user_id, set(facts_of)) if s[0] <= now]
         seen: set[str] = set()
         events: list[tuple[float, int]] = []
+        lit_at: dict[str, float] = {}
         first = 0
         for i, (ts, card_id, state) in enumerate(steps):
             lit = set() if state.state in LEARNING_STATES else {
                 t for f in facts_of[card_id] for t in topics_of.get(f, ())} - seen
             seen |= lit
+            lit_at.update(dict.fromkeys(lit, ts))
             if not seen:
                 first = i + 1
             else:
@@ -351,7 +358,9 @@ class GraphService:
         applied = 0
         times: list[float] = []
         lines: dict[str, list[int]] = {t: [] for t in topic_ids if t in seen}
-        for at, count in pace(events, now):
+        came = batches(self._born(user_id, topic_ids, lit_at, now)) if events else []
+        track = pace(events, now, [(at, len(ids)) for at, ids in came])
+        for at, count in track.moments:
             upto = first + count if count else 0
             for _, card_id, state in steps[applied:upto]:
                 if state.state in LEARNING_STATES or not state.stability:
@@ -368,7 +377,25 @@ class GraphService:
             times.append(round(at, 3))
             for topic_id, line in lines.items():
                 line.append(round(score[topic_id]))
-        return {"times": times, "topics": {t: v for t, v in lines.items() if any(v)}}
+        return {"times": times, "topics": {t: v for t, v in lines.items() if any(v)},
+                "added": [{"from": round(a, 5), "to": round(b, 5), "topics": ids}
+                          for (a, b), (_, ids) in zip(track.spans, came)],
+                "seconds": round(track.seconds, 2)}
+
+    def _born(self, user_id: str, topic_ids: list[str], lit_at: dict[str, float],
+              now: float) -> dict[str, float]:
+        """When each topic came to the map: when it was made, or the first of its subtopics
+        was (a section is sometimes made after what is in it), or it first lit up (cards can
+        be moved to a new topic with their answers), whichever is earlier."""
+        with Session(self.engine) as session:
+            made = dict(session.exec(
+                select(Topic.id, Topic.created_at).where(Topic.user_id == user_id)).all())
+        own = {t: min((x for x in (made.get(t), lit_at.get(t)) if x), default=None)
+               for t in topic_ids}
+        earliest = min((x for x in own.values() if x), default=now)
+        below = descendants_map(self.children(user_id), topic_ids)
+        return {t: min(now, min((own[x] for x in (t, *below.get(t, ())) if own.get(x)),
+                                default=earliest)) for t in topic_ids}
 
     # ---------------------------------------------------------------- bridges
 

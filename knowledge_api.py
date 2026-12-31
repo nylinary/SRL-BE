@@ -732,18 +732,18 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
 
     @router.get("/api/graph/history")
     def get_graph_history(user: User = Depends(get_current_user)):
-        """The map's timeline: every topic's progress at each step from the first topic
-        learnt to now. See ``gitbook/history.py`` for how the steps are spaced."""
+        """The map's timeline: when topics were added and every topic's progress at each
+        step from the first one added to now. See ``gitbook/history.py`` for how the steps are spaced."""
         return graph_view.history(user.id)
 
     @router.post("/api/graph/video")
     def make_graph_video(body: SkyVideoIn, user: User = Depends(get_current_user)):
-        """The timeline as an MP4. The app sends where its stars stand; how they lit up
-        comes from the history here. Takes a few seconds (``gitbook/sky_video.py``)."""
-        lines = graph_view.history(user.id)["topics"]
-        if not lines:
+        """The timeline as an MP4. The app sends where its stars stand; when they came and how
+        they lit up comes from the history here. Takes a few seconds (``gitbook/sky_video.py``)."""
+        history = graph_view.history(user.id)
+        if not history["topics"]:
             raise HTTPException(status_code=409, detail="Nothing learnt yet")
-        video = render([Star(s.id, s.x, s.y, s.big, s.r, s.a, s.t, s.spin) for s in body.stars], lines)
+        video = render([Star(s.id, s.x, s.y, s.big, s.r, s.a, s.t, s.spin) for s in body.stars], history)
         return Response(video, media_type="video/mp4", headers={
             "Content-Disposition": 'attachment; filename="learny-map.mp4"'})
 

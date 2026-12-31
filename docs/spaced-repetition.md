@@ -144,7 +144,7 @@ every topic beneath it (`part_of`, with a visited set against cycles).
 
 - The same rule run over the past is the map's timeline (`GraphService.history`,
   `gitbook/history.py`): every card's FSRS states are replayed from `reviews`, the progress
-  is worked out at 121 moments. Described in full in [logic.md](logic.md), section 10.
+  is worked out at 121–241 moments. Described in full in [logic.md](logic.md), section 10.
 
 ## Per-user weights
 

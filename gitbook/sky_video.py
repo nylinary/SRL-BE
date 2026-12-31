@@ -30,6 +30,8 @@ MAX_STARS = 3000
 BG = "#0b0b0d"           # the map is dark in the app's light theme too
 UNLIT = "#43298c"
 FLASH_INK = "#ffd23f"
+FRESH_INK = "#a98bff"    # a topic just added
+POP, FRESH = 0.5, 1.0    # seconds it takes to come out, and its light to fade
 
 # One at a time: an encode takes every core for a few seconds.
 _busy = threading.Lock()
@@ -44,10 +46,6 @@ class Star(NamedTuple):
     a: float = 0.0       # …from this angle…
     t: float = 60.0      # …once in this many seconds…
     spin: int = 1        # …clockwise, or the other way at -1
-
-
-def replay_seconds(stars: int) -> float:
-    return min(10.0, max(1.5, 0.8 * math.sqrt(stars)))
 
 
 def star_colour(lit: float) -> str:
@@ -103,14 +101,44 @@ def turned(stars: list[Star], at: list[tuple[float, float, float]],
     return out
 
 
+def popped(age: float) -> float:
+    """The size of a topic added ``age`` seconds ago: a little over its own, and back."""
+    q = min(1.0, max(0.0, age / POP)) - 1
+    return 1 + 2.2 * q ** 3 + 1.2 * q ** 2
+
+
+def births(added: list[dict], seconds: float) -> dict[str, float]:
+    """When in the replay, in seconds, each topic appears: those of a batch one by one."""
+    return {t: seconds * (b["from"] + (b["to"] - b["from"]) * 0.9 * i / len(b["topics"]))
+            for b in added for i, t in enumerate(b["topics"])}
+
+
+def spread(added: list[dict], place: float) -> float:
+    """How wide the cloud is at ``place`` (0 to 1) on the track, of its full width: like the
+    app's ball, in proportion to the cube root of the topics there are."""
+    total = sum(len(b["topics"]) for b in added)
+    share = 0.0
+    for b in added:
+        q = min(1.0, max(0.0, (place - b["from"]) / max(b["to"] - b["from"], 1e-9)))
+        share += q * q * (3 - 2 * q) * len(b["topics"]) / total
+    return share ** (1 / 3) if added else 1.0
+
+
 def frame(stars: list[Star], at: list[tuple[float, float]], lines: dict[str, list[int]],
-          step: float) -> Image.Image:
-    """The sky at ``step`` along the timeline (between two steps, in proportion)."""
+          step: float, ages: dict[str, float] | None = None) -> Image.Image:
+    """The sky at ``step`` along the timeline (between two steps, in proportion). ``ages`` =
+    seconds since each topic was added; one missing from it has always been there."""
     img = Image.new("RGB", (W, H), BG)
     lit = []
     for star, (x, y) in zip(stars, at):
-        r = (6.0 if star.big else 3.0) * SCALE         # the dot: a topic with subtopics twice as wide
-        halo = (4.5 if star.big else 3.0) * SCALE      # what its halos grow from
+        age = (ages or {}).get(star.id, math.inf)
+        if age <= 0:
+            continue
+        size = popped(age) * SCALE
+        r = (6.0 if star.big else 3.0) * size         # the dot: a topic with subtopics twice as wide
+        halo = (4.5 if star.big else 3.0) * size      # what its halos grow from
+        if age < FRESH:
+            _paint(img, x, y, r * (3.6 - 2.2 * (1 - age / FRESH)), FRESH_INK, 0.34 * (1 - age / FRESH))
         line = lines.get(star.id)
         if not line:
             lit.append((x, y, r, 0.0))
@@ -135,11 +163,13 @@ def frame(stars: list[Star], at: list[tuple[float, float]], lines: dict[str, lis
     return img
 
 
-def render(stars: list[Star], lines: dict[str, list[int]]) -> bytes:
-    """The whole video. ``lines`` = ``history()["topics"]``."""
+def render(stars: list[Star], history: dict) -> bytes:
+    """The whole video of ``GraphService.history``."""
+    lines, added, seconds = history["topics"], history["added"], history["seconds"]
+    born = births(added, seconds)
     last = max(len(v) for v in lines.values()) - 1
     at = place(stars)
-    moving = round(replay_seconds(len(lines)) * FPS)
+    moving = round(seconds * FPS)
     with _busy, tempfile.TemporaryDirectory() as folder:
         out = Path(folder) / "sky.mp4"
         # The end of the file is written last, so a file, not a pipe (+faststart).
@@ -153,8 +183,12 @@ def render(stars: list[Star], lines: dict[str, list[int]]) -> bytes:
             try:
                 still, end = round(HOLD_START * FPS), round(HOLD_END * FPS)
                 for i in range(still + moving + end):      # the orbits never stop
-                    step = last * min(1.0, max(0, i - still + 1) / moving)
-                    shot = frame(stars, turned(stars, at, i / FPS), lines, step)
+                    now = min(1.0, max(0, i - still + 1) / moving)
+                    wide = spread(added, now)
+                    where = [(W / 2 + (x - W / 2) * wide, H / 2 + (y - H / 2) * wide, r)
+                             for x, y, r in at]
+                    ages = {t: now * seconds - s for t, s in born.items()} if now < 1 else None
+                    shot = frame(stars, turned(stars, where, i / FPS), lines, last * now, ages)
                     ffmpeg.stdin.write(shot.tobytes())
                 ffmpeg.stdin.close()
             except BrokenPipeError:

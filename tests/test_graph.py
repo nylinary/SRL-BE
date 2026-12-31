@@ -31,7 +31,7 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from gitbook.history import FRAMES, pace  # noqa: E402
+from gitbook.history import FRAMES, MAX_BATCHES, batches, pace  # noqa: E402
 from gitbook.sky_video import Star, place, turned  # noqa: E402
 from gitbook.graph import (  # noqa: E402
     DEFAULTS,
@@ -96,13 +96,13 @@ check("a leaf has none", below["b"] == set())
 
 print("the pace of the map's timeline")
 DAY = 86400.0
-check("nothing learnt, no timeline", pace([], 10.0) == [])
-one = pace([(5.0, 1)], 5.0)
+check("nothing learnt, no timeline", pace([], 10.0).moments == [])
+one = pace([(5.0, 1)], 5.0).moments
 check("a single answer just now: dark until the last step",
       [m.events for m in one] == [0] * FRAMES + [1], f"{one[:2]}…{one[-2:]}")
 # Ten topics in one evening, a break of 300 days, ten more in another evening.
 burst = [(i * 60.0, 1) for i in range(10)] + [(300 * DAY + i * 60.0, 1) for i in range(10)]
-line = pace(burst, 301 * DAY)
+line = pace(burst, 301 * DAY).moments
 check("time never runs back and ends now", len(line) == FRAMES + 1
       and all(a.at <= b.at and a.events <= b.events for a, b in zip(line, line[1:]))
       and line[-1] == (301 * DAY, 20) and line[0] == (0.0, 0))
@@ -111,6 +111,28 @@ check("topics of one evening light one by one",
 pause = sum(1 for m in line if m.events == 10)
 check("a long break keeps its share of the track, no more", 0.35 < pause / FRAMES < 0.5,
       f"{pause}")
+# Three topics two days before the first answer, a hundred more on day 100.
+grown = pace(burst, 301 * DAY, [(-2 * DAY, 3), (100 * DAY, 100)])
+(a0, b0), (a1, b1) = grown.spans
+last = len(grown.moments) - 1
+check("the track begins with the first topics added",
+      a0 == 0 and grown.moments[0] == (-2 * DAY, 0) and grown.moments[-1] == (301 * DAY, 20))
+check("the calendar stands still while topics are added, and only then",
+      {m.at for i, m in enumerate(grown.moments) if a1 <= i / last < b1 - 0.01} == {100 * DAY}
+      and sum(m.at == 100 * DAY for m in grown.moments) <= (b1 - a1) * last + 2, str(grown.spans))
+check("adding takes its own seconds on top of the learning",
+      abs(grown.seconds - (1.3 * 20 ** 0.5 + 0.45 + 0.18 * 3 ** 0.5 + 0.45 + 1.8)) < 0.01, str(grown.seconds))
+check("time never runs back with batches either",
+      all(a.at <= b.at and a.events <= b.events for a, b in zip(grown.moments, grown.moments[1:])))
+many = pace(burst, 301 * DAY, [(i * DAY, 200) for i in range(30)])
+check("all the adding takes 10 s at most", abs(many.seconds - (1.3 * 20 ** 0.5 + 10)) < 0.01)
+check("spans follow one another", all(a[1] <= b[0] + 1e-9 for a, b in zip(many.spans, many.spans[1:]))
+      and many.spans[-1][1] <= 1)
+check("topics added within an hour of one another came together",
+      batches({"a": 0.0, "b": 3000.0, "c": 6000.0, "d": 20000.0}) == [(0.0, ["a", "b", "c"]), (20000.0, ["d"])])
+daily = batches({f"{i:03}": i * DAY for i in range(365)})
+check("a topic a day for a year: not too many batches",
+      1 <= len(daily) <= MAX_BATCHES and sum(len(ids) for _, ids in daily) == 365, str(len(daily)))
 
 # ======================================================================== the database
 
@@ -143,7 +165,7 @@ from sqlmodel import Session, select  # noqa: E402
 from ai import HashEmbedder  # noqa: E402
 from content import CardRepository, markdown_to_doc  # noqa: E402
 from gitbook.graph import GraphService  # noqa: E402
-from gitbook.knowledge import CardPoint, TopicEdge  # noqa: E402
+from gitbook.knowledge import CardPoint, Topic, TopicEdge  # noqa: E402
 from gitbook.knowledge_store import (  # noqa: E402
     FactRepository,
     GraphRepository,
@@ -500,15 +522,24 @@ with Session(engine) as session:
         session.delete(row)
     session.commit()
 service.invalidate(USER)
-check("empty while nothing is learnt", service.history(USER) == {"times": [], "topics": {}})
+check("empty while nothing is learnt", service.history(USER) == {
+    "times": [], "topics": {}, "added": [], "seconds": 0.0})
 THEN = datetime.fromtimestamp(NOW, tz=timezone.utc) - timedelta(days=30)
+# Two topics made before the first answer, the parent after its subtopic; the rest just now.
+with Session(engine) as session:
+    for topic, days in ((async_t, 5), (parent, -3), (universal, -40)):
+        row = session.get(Topic, topic.id)
+        row.created_at = THEN.timestamp() - days * 86400
+        session.add(row)
+    session.commit()
 for days, card, rating in ((0, a_async, 4), (10, a_uni, 4), (20, a_uni, 1), (29, a_async, 3)):
     store.record(USER, card.id, rating, now=THEN + timedelta(days=days))
 hist = http.get("/api/graph/history").json()
 lines = hist["topics"]
 live = {n["id"]: n["progress"] for n in http.get("/api/graph").json()["nodes"]}
-check("one value per moment, from the first topic lit to now",
-      len(hist["times"]) == FRAMES + 1 and hist["times"][0] == round(THEN.timestamp(), 3)
+check("one value per moment, from the first topic added to now",
+      len(hist["times"]) == FRAMES + 1
+      and hist["times"][0] == round(THEN.timestamp() - 5 * 86400, 3)
       and all(len(v) == FRAMES + 1 for v in lines.values()), str(hist["times"][:2]))
 check("dark at the start", all(v[0] == 0 for v in lines.values()))
 check("ends as the map is now",
@@ -518,6 +549,12 @@ check("in the order they were learnt, a parent with its subtopic",
       set(lines) == {async_t.id, parent.id, universal.id}
       and first_lit[async_t.id] == first_lit[parent.id] < first_lit[universal.id],
       str(first_lit))
+came = {t: b["from"] for b in hist["added"] for t in b["topics"]}
+check("every topic is added once", sorted(t for b in hist["added"] for t in b["topics"]) == sorted(live))
+check("a parent comes with its first subtopic, not when it was made itself",
+      came[async_t.id] == came[parent.id] == 0, str(hist["added"]))
+check("a topic is on the map before it lights up, whenever it was made",
+      all(came[t] * FRAMES <= i for t, i in first_lit.items()), f"{came} {first_lit}")
 check("a failed card goes dark again", lines[universal.id][-1] == 0)
 stars = [{"id": t, "x": i * 100.0, "y": i * 50.0, "big": i == 0} for i, t in enumerate(live)]
 stars[1] |= {"x": 0.0, "y": 0.0, "r": 40.0, "a": 1.0, "t": 30.0, "spin": -1}      # goes round the first
