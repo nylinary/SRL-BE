@@ -324,6 +324,50 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
             "runs": [run_out(j) for j in jobs.runs(user.id, source_id=source.id)],
         }
 
+    @router.get("/api/sources/{source_id}/text")
+    def source_text(source_id: str, user: User = Depends(get_current_user)):
+        """The material to read (Р71): the texts its topics open with, a topic's subtopics
+        right after it. Before there are any, the text as it was added."""
+        source = sources.get(user.id, source_id)
+        if source is None:
+            raise HTTPException(status_code=404, detail="Not found")
+        parts: dict[str, list[dict]] = {}
+        for p in passages.list_for_source(user.id, source_id):
+            parts.setdefault(p.topic_id, []).append(passage_out(p))
+        catalogue = topics.list(user.id)
+        kids: dict[str, list[str]] = {}
+        nested: set[str] = set()
+        edges = {(e.from_topic_id, e.to_topic_id)
+                 for e in graph.all_edges(user.id, kind="part_of")}
+        for child, parent in edges:
+            kids.setdefault(parent, []).append(child)
+            nested.add(child)
+        place = {t.id: i for i, t in enumerate(catalogue)}
+        titles = {t.id: t.title for t in catalogue}
+        order: list[str] = []
+        seen: set[str] = set()
+
+        def walk(topic_id: str) -> None:
+            if topic_id in seen or topic_id not in place:
+                return
+            seen.add(topic_id)
+            order.append(topic_id)
+            for kid in sorted(kids.get(topic_id, ()), key=lambda i: place.get(i, 0)):
+                walk(kid)
+
+        for t in catalogue:
+            if t.id not in nested:
+                walk(t.id)
+        for t in catalogue:   # a circle of topics has no root
+            walk(t.id)
+        return {
+            "id": source.id,
+            "title": source.title,
+            "topics": [{"id": i, "title": titles[i], "passages": parts[i]}
+                       for i in order if i in parts],
+            "html": "" if parts else render_doc(markdown_to_doc(source.text or "")),
+        }
+
     @router.post("/api/sources/{source_id}/runs", status_code=202)
     def start_run(source_id: str, user: User = Depends(get_current_user)):
         """Queue the pipeline over this source. One active run per source.

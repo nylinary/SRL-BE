@@ -73,6 +73,7 @@ scoped to the caller: another owner's id answers `404`.
 | POST | `/api/extract/url` | 🔐 | `{url}` of a Google Docs document shared to anyone with the link → same shape, `kind='gdoc'`. `400` with a sharing hint otherwise |
 | POST | `/api/sources/from-card` | 🔐 | `{card_id}` → the card's answer as Markdown becomes material (`kind='legacy_card'`). `201`, or `200` with the existing source if that card was already ingested. `400` if the card has no answer |
 | POST | `/api/sources/from-reading` | 🔐 | `{item_id}` → a reading document/extract becomes material. `201` |
+| GET | `/api/sources/{id}/text` | 🔐 | The material to read (Р71): `{id, title, topics:[{id, title, passages[]}], html}` — the texts of the topics it became, subtopics after their parent; `html` = the text as added, only while there are no topics |
 | GET | `/api/sources/{id}` | 🔐 | The source with `text`, the stored `plan` (or `null`), `produced` (below) and all its `runs` |
 | POST | `/api/sources/{id}/runs` | 🔐 | Queue the pipeline over it → `202 {…run, created:true}`. If a run of this source is already pending/running/waiting → `200` with **that** run, `created:false`. `503` if no LLM provider is configured |
 | GET | `/api/runs/{id}` | 🔐 | The run plus `produced` — poll this |

@@ -419,6 +419,15 @@ check("a processed source reports what it produced",
       str(produced))
 
 SETTINGS.ai_configured = False
+r = http.get(f"/api/sources/{material.id}/text").json()
+check("a material reads as its topics' texts, a parent before its subtopic (Р71)",
+      [x["title"] for x in r["topics"]][:2] == ["Декораторы", "Асинхронные декораторы"]
+      and all(p["html"] for x in r["topics"] for p in x["passages"]) and r["html"] == "",
+      str([x["title"] for x in r["topics"]]))
+r = http.get(f"/api/sources/{new_id}/text").json()
+check("…and before it has topics, as the text that was added",
+      r["topics"] == [] and "Материал." in r["html"], str(r))
+check("a source of nobody → 404", http.get("/api/sources/nope/text").status_code == 404)
 check("no AI configured → 503", http.post(f"/api/sources/{material.id}/runs").status_code == 503)
 SETTINGS.ai_configured = True
 

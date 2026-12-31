@@ -246,6 +246,14 @@ class PassageRepository:
                 session.refresh(row)
             return rows
 
+    def list_for_source(self, user_id: str, source_id: str) -> list[Passage]:
+        with Session(self.engine) as session:
+            return list(session.exec(
+                select(Passage)
+                .where(Passage.user_id == user_id, Passage.source_id == source_id)
+                .order_by(Passage.position, Passage.created_at)
+            ).all())
+
     def list_for_topic(self, user_id: str, topic_id: str) -> list[Passage]:
         with Session(self.engine) as session:
             return list(session.exec(
