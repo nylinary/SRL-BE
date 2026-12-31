@@ -28,7 +28,7 @@ HOLD_START, HOLD_END = 0.5, 1.5     # seconds of the dark sky and of the finishe
 MAX_STARS = 3000
 
 BG = "#0b0b0d"           # the map is dark in the app's light theme too
-UNLIT = "#7c4dff"
+UNLIT = "#43298c"
 FLASH_INK = "#ffd23f"
 
 # One at a time: an encode takes every core for a few seconds.
