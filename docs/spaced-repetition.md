@@ -52,9 +52,10 @@ the owner sees next is the job of `gitbook/study.py` (`POST /api/study/next`), f
    the topic's passages (`intro`) — "read this in two minutes" — so the atoms land on an
    explanation rather than out of nowhere.
 
-A topic's session is one half of this at a time (Р52): `mode: "review"` keeps only cards with
-a schedule, `mode: "learn"` only new cards and those still in FSRS `Learning`. Cards are the
-same ones, so a review done in a topic also leaves the common queue.
+A topic's session is this same order over the topic and everything beneath it (Р70): its due
+cards, then its new ones. `mode: "review"` / `"learn"` (Р52) still cut it to one half; the app
+stopped sending it on 31.12. Cards are the same ones, so a review done in a topic also leaves
+the common queue.
 
 Only `kind='atomic'` and `kind='list'` (Р27: a list of details asked at once, taught after the topic's atoms), unarchived, unlocked cards are in this pool. The old picker
 (`POST /api/questions/random`) keeps serving the **legacy** cards only, so the old screen

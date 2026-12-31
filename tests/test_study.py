@@ -521,6 +521,9 @@ check("the root's due_total is what its review session holds",
       row(root.id)["due_total"] == ask(topic_id=root.id, mode="review")["counts"]["due"] > 0)
 check("…and the topic page says the same",
       http.get(f"/api/topics/{root.id}").json()["due_total"] == row(root.id)["due_total"])
+r = ask(topic_id=root.id)
+check("a topic's own session starts with what is due, though new cards wait (Р70)",
+      r["reason"] == "due" and r["counts"]["due"] > 0, str(r["counts"]))
 r = ask(topic_id=child.id, mode="review")
 mine = r["counts"]["due"]
 check("a child's review holds only its own cards",
