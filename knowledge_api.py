@@ -177,8 +177,17 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
             out["text"] = source.text
         return out
 
-    def atom_card(card: Card, user_id: str) -> dict:
+    def atom_card(card: Card, user_id: str, *, with_after: bool = False) -> dict:
+        """``with_after`` adds what each rating will change (Р66): ``{rating: {state,
+        due_in, topics}}``. The app shows it on every screen at the tap, without waiting
+        for the answer."""
         snapshot = store.snapshot(user_id, card.id, datetime.now(timezone.utc))
+        after = {}
+        if with_after:
+            made = graph_view.after(user_id, card.id, snapshot["states"])
+            after = {"after": {name: {"state": state, "due_in": snapshot["preview"][name],
+                                      "topics": made[name]}
+                               for name, state in snapshot["states"].items()}}
         return {
             "id": card.id,
             "kind": card.kind,
@@ -189,6 +198,7 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
             "answer_html": render_doc(card.answer) if _has_answer(card) else "",
             "progress": snapshot["progress"],
             "preview": snapshot["preview"],
+            **after,
         }
 
     def passage_out(p: Passage) -> dict:
@@ -411,7 +421,8 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
                 kids.setdefault(up, []).append(child)
         below = descendants_map(kids, [t.id for t in rows])
 
-        available = planner.available(user.id, now=now)
+        pool = planner.pool(user.id, now=now)
+        available = planner.available(user.id, now=now, pool=pool)
 
         def subtree(topic_id: str) -> list[str]:
             return [topic_id, *(s for s in below.get(topic_id, ()) if s != topic_id)]
@@ -430,7 +441,11 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
             "progress": progress.get(t.id, {}).get("progress"),
             "facts_total": len(set().union(*(fact_ids.get(x, set()) for x in subtree(t.id)))),
             **study_totals(available, subtree(t.id)),
-        } for t in rows]}
+        } for t in rows],
+            # What the app needs to stay right between two answers (Р66): the cards that
+            # come due next, and the server's clock to compare the phone's with.
+            "upcoming": planner.upcoming(pool, now=now),
+            "now": now}
 
     def study_totals(available: dict, topic_ids: list[str]) -> dict:
         """Cards a review / a learn session over these topics would show now (Р52). Sets,
@@ -752,7 +767,9 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
 
     def study_card(user_id: str, card: Card) -> dict:
         """A card for the study screen. A synthesis card brings its checklist."""
-        body = {**atom_card(card, user_id), **origin(user_id, card)}
+        # A synthesis card has no single rating: its checklist decides (and grades its atoms).
+        body = {**atom_card(card, user_id, with_after=card.kind != "synthesis"),
+                **origin(user_id, card)}
         if card.kind == "bridge" and card.edge_id:
             with Session(engine) as session:
                 edge = session.get(TopicEdge, card.edge_id)

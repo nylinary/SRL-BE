@@ -62,6 +62,8 @@ from .models import Card, Review
 # cards of step 7b (Р27), which are learnt the same way — one question, graded 1–4.
 LEARNABLE = ("atomic", "list")
 LAST = 1e9
+# How far ahead ``StudyPlanner.upcoming`` looks: a day covers a phone left overnight.
+UPCOMING_SECONDS = 86400
 
 
 @dataclass(frozen=True)
@@ -399,15 +401,17 @@ class StudyPlanner:
             pool_schedules.setdefault(card.id, {"due": opened_at, "state": 0, "reps": 0})
         return cards, schedules, pool_schedules
 
-    def available(self, user_id: str, *, now: float) -> dict[str, dict[str, set[str]]]:
+    def available(self, user_id: str, *, now: float,
+                  pool: tuple | None = None) -> dict[str, dict[str, set[str]]]:
         """``{topic_id: {"review": card ids, "learn": card ids}}`` — what a session of each
         mode would show right now, by the card's own topic (a bridge under both of its).
 
         Read from the same pool as :meth:`next`, so a button lit by these numbers never
         opens an empty session, and they add up to home's "to review". ``learn`` includes
-        the learning-step cards that learn-ahead would show.
+        the learning-step cards that learn-ahead would show. ``pool`` is :meth:`pool`'s
+        answer, when the caller has it already.
         """
-        cards, _, schedules = self.pool(user_id, now=now)
+        cards, _, schedules = pool or self.pool(user_id, now=now)
         soon = now + self.settings.learn_ahead_minutes * 60
         out: dict[str, dict[str, set[str]]] = {}
         for card in cards:
@@ -420,6 +424,17 @@ class StudyPlanner:
                         schedule is None or schedule["due"] <= soon):
                     sets["learn"].add(card.id)
         return out
+
+    def upcoming(self, pool: tuple, *, now: float) -> list[dict]:
+        """The cards that come due within ``UPCOMING_SECONDS``, soonest first, each with the
+        moment and its topics (Р66). The app counts them in at that very moment by itself,
+        so a screen does not wait for the server to say that reviews are ready."""
+        cards, _, schedules = pool
+        out = [{"id": c.id, "due": schedules[c.id]["due"],
+                "topics": [t for t in (c.topic_id, c.other_topic_id) if t]}
+               for c in cards if c.id in schedules
+               and now < schedules[c.id]["due"] <= now + UPCOMING_SECONDS]
+        return sorted(out, key=lambda row: row["due"])
 
     def forecast(self, user_id: str, *, days: int = 30, tz_offset_minutes: int = 0,
                  now: float | None = None) -> dict:

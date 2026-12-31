@@ -117,7 +117,7 @@ class GraphService:
         self.engine = engine
         self.store = store
         self.settings = settings
-        self._cache: dict[str, tuple[float, float, dict]] = {}
+        self._cache: dict[str, tuple[float, float, dict, dict]] = {}
         self._history: dict[str, tuple[float, float, dict]] = {}
         self._lock = threading.Lock()
 
@@ -145,18 +145,58 @@ class GraphService:
         The cache also ends with the owner's next grade, so the home screen's counts are
         right as soon as a session ends, not up to a minute later.
         """
-        stamp = time.time()
-        last = self._last_graded_at(user_id) if now is None else 0.0
+        if now is not None:
+            return self._progress(user_id, now)[0]
+        return self._current(user_id)[0]
+
+    def _current(self, user_id: str) -> tuple[dict[str, dict], dict]:
+        """:meth:`_progress` right now, from the cache while it holds."""
+        stamp, last = time.time(), self._last_graded_at(user_id)
         with self._lock:
             hit = self._cache.get(user_id)
-        if now is None and hit is not None and hit[1] == last \
+        if hit is not None and hit[1] == last \
                 and stamp - hit[0] < setting(self.settings, "progress_cache_seconds"):
-            return hit[2]
-        value = self._progress(user_id, stamp if now is None else now)
-        if now is None:
-            with self._lock:
-                self._cache[user_id] = (stamp, last, value)
-        return value
+            return hit[2], hit[3]
+        value, parts = self._progress(user_id, stamp)
+        with self._lock:
+            self._cache[user_id] = (stamp, last, value, parts)
+        return value, parts
+
+    def after(self, user_id: str, card_id: str, states: dict[str, int]) -> dict[str, dict]:
+        """``{rating: {topic_id: progress as in :meth:`progress`}}`` — what each rating of
+        this card would make of the topics it counts in (Р66).
+
+        ``states`` is the FSRS state each rating would leave the card in. The app gets it
+        with the card and changes its screens the moment the rating is tapped, by the same
+        rules: right after a grade a learnt card is recalled at 100 %, one in (re)learning
+        counts 0. Topics the card does not count in are absent.
+        """
+        value, parts = self._current(user_id)
+        rolled, recall = parts["rolled"], parts["recall"]
+        mine = {f: ids for f, ids in parts["teaching"].items() if card_id in ids}
+        if not mine:
+            return {name: {} for name in states}
+        touched = {t: [f for f in mine if f in facts] for t, facts in rolled.items()
+                   if any(f in facts for f in mine)}
+        out: dict[str, dict] = {}
+        for name, state in states.items():
+            r = 0.0 if state in LEARNING_STATES else 1.0
+            fact_r = {f: sum(r if c == card_id else recall.get(c, 0.0) for c in ids)
+                      / len(ids) for f, ids in mine.items()}
+            out[name] = {}
+            for topic_id, facts in touched.items():
+                score, total = parts["scores"][topic_id]
+                was, known, started = value[topic_id], 0, 0
+                for f in facts:
+                    weight = CORE_WEIGHT if rolled[topic_id][f] == "core" else 1.0
+                    before = parts["fact_r"][f]
+                    score += weight * (fact_r[f] - before)
+                    known += (fact_r[f] >= 0.9) - (before >= 0.9)
+                    started += f not in parts["started"]
+                out[name][topic_id] = {
+                    "progress": round(score / total, 4), "facts": was["facts"],
+                    "known": was["known"] + known, "started": was["started"] + started}
+        return out
 
     def _last_graded_at(self, user_id: str) -> float:
         with Session(self.engine) as session:
@@ -208,7 +248,8 @@ class GraphService:
             rolled[topic_id] = facts
         return topic_ids, teaching, rolled
 
-    def _progress(self, user_id: str, now: float) -> dict[str, dict]:
+    def _progress(self, user_id: str, now: float) -> tuple[dict[str, dict], dict]:
+        """Every topic's progress, and what it was made of (for :meth:`after`)."""
         topic_ids, teaching, rolled = self._taught(user_id)
         recall = self.store.retrievabilities(
             user_id, [c for ids in teaching.values() for c in ids],
@@ -225,6 +266,7 @@ class GraphService:
         started = {fid for fid, ids in teaching.items() if any(c in graded for c in ids)}
 
         out: dict[str, dict] = {}
+        scores: dict[str, tuple[float, float]] = {}
         for topic_id in topic_ids:
             facts = rolled[topic_id]
             if not facts:
@@ -232,11 +274,13 @@ class GraphService:
                 continue
             weights = {f: CORE_WEIGHT if imp == "core" else 1.0 for f, imp in facts.items()}
             total = sum(weights.values())
-            score = sum(weights[f] * fact_r[f] for f in facts) / total
-            out[topic_id] = {"progress": round(score, 4), "facts": len(facts),
+            score = sum(weights[f] * fact_r[f] for f in facts)
+            scores[topic_id] = (score, total)
+            out[topic_id] = {"progress": round(score / total, 4), "facts": len(facts),
                              "known": sum(1 for f in facts if fact_r[f] >= 0.9),
                              "started": sum(1 for f in facts if f in started)}
-        return out
+        return out, {"teaching": teaching, "rolled": rolled, "recall": recall,
+                     "fact_r": fact_r, "started": started, "scores": scores}
 
     # --------------------------------------------------------------- history
 

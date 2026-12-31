@@ -528,6 +528,42 @@ check("…a position that is no number → 422", http.post(
     "/api/graph/video", json={"stars": [{"id": "a", "x": "nan", "y": 0}]}).status_code == 422)
 
 print()
+print("what a rating will change, told ahead (Р66)")
+service.invalidate(USER)
+with Session(engine) as session:
+    cards = list(session.exec(select(Card.id).where(
+        Card.user_id == USER, Card.archived == False)).all())  # noqa: E712
+wrong, checked = [], 0
+for name, rating in (("again", 1), ("good", 3), ("hard", 2), ("good", 3), ("easy", 4), ("again", 1)):
+    for card_id in cards:
+        snap = store.snapshot(USER, card_id)
+        told = service.after(USER, card_id, snap["states"])[name]
+        before = service.progress(USER)
+        store.record(USER, card_id, rating)
+        checked += bool(told)
+        if {**before, **told} != service.progress(USER) \
+                or store.schedules(USER)[card_id]["state"] != snap["states"][name]:
+            wrong.append((card_id, name))
+check("every topic's progress and the card's state come true, whatever the rating",
+      checked >= 12 and not wrong, f"{checked} {wrong}")
+body = http.get("/api/topics").json()
+check("the cards that come due within a day, soonest first, with their topics",
+      body["upcoming"] and body["upcoming"] == sorted(body["upcoming"], key=lambda r: r["due"])
+      and {r["id"] for r in body["upcoming"]} <= set(cards)
+      and all(body["now"] < r["due"] <= body["now"] + 86400 and r["topics"]
+              for r in body["upcoming"]), str(body["upcoming"]))
+with Session(engine) as session:
+    row = session.get(Progress, a_async.id)
+    row.due = time.time() - 60
+    session.add(row)
+    session.commit()
+told = http.post("/api/study/next", json={"topic_id": async_t.id}).json()["card"]
+check("study/next brings it with the card",
+      set(told["after"]) == {"again", "hard", "good", "easy"}
+      and set(told["after"]["good"]) == {"state", "due_in", "topics"}
+      and async_t.id in told["after"]["good"]["topics"], str(told.get("after"))[:300])
+
+print()
 if failures:
     print(f"{len(failures)} FAILED:")
     for f in failures:

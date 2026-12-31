@@ -105,14 +105,16 @@ class ReviewStore:
         with self._lock:
             self._cache.pop(user_id, None)
 
-    def _preview_from(self, user_id: str, card_json: dict | None, now: datetime) -> dict[str, float]:
-        """Seconds until the next review for each rating, from a given card state."""
+    def _after_from(self, user_id: str, card_json: dict | None,
+                    now: datetime) -> dict[str, tuple[float, int]]:
+        """``{rating: (seconds until the next review, FSRS state)}`` each rating would
+        leave a card in, from a given card state."""
         _, preview = self._schedulers(user_id)
-        out: dict[str, float] = {}
+        out: dict[str, tuple[float, int]] = {}
         for value, name in RATING_NAMES.items():
             base = Card.from_dict(card_json) if card_json else Card(due=now)
             card, _ = preview.review_card(base, Rating(value), review_datetime=now)
-            out[name] = max(0.0, card.due.timestamp() - now.timestamp())
+            out[name] = (max(0.0, card.due.timestamp() - now.timestamp()), int(card.state))
         return out
 
     # ------------------------------------------------------------------ reads
@@ -230,16 +232,19 @@ class ReviewStore:
         return _to_dict(p, scheduler, now)
 
     def snapshot(self, user_id: str, question_id: str, now: datetime | None = None) -> dict:
-        """Progress + per-rating preview from a SINGLE consistent card read."""
+        """Progress + per-rating preview from a SINGLE consistent card read. ``states`` is
+        the FSRS state each rating would leave the card in."""
         now = now or _now()
         scheduler, _ = self._schedulers(user_id)
         with Session(self.engine) as session:
             p = session.get(Progress, question_id)
         if p is not None and p.user_id != user_id:
             p = None
+        after = self._after_from(user_id, p.card_json if p else None, now)
         return {
             "progress": _to_dict(p, scheduler, now) if p else None,
-            "preview": self._preview_from(user_id, p.card_json if p else None, now),
+            "preview": {name: seconds for name, (seconds, _) in after.items()},
+            "states": {name: state for name, (_, state) in after.items()},
         }
 
     def dangling_history(self, user_id: str, live_ids: set[str]) -> dict[str, str]:

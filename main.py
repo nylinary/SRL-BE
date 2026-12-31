@@ -19,6 +19,7 @@ from datetime import datetime, timezone
 
 from fastapi import Depends, FastAPI, File, HTTPException, Query, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
@@ -71,6 +72,9 @@ async def lifespan(_app):
 
 
 app = FastAPI(title="SRL API", lifespan=lifespan)
+# The app refetches its screens after every grade (docs/logic.md, section 13): the topics and
+# the map are ~100 KB each as plain JSON, a sixth of that packed.
+app.add_middleware(GZipMiddleware, minimum_size=1000)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
