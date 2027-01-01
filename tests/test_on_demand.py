@@ -14,6 +14,7 @@ Needs Postgres (a *_test database, else SKIPs). No network and no model. What is
 from __future__ import annotations
 
 import getpass
+import logging
 import os
 import sys
 from pathlib import Path
@@ -59,6 +60,22 @@ upgrade_to_head(URL)
 USER = "user-test"
 engine = make_engine(URL)
 failures: list[str] = []
+
+
+class Caught(logging.Handler):
+    """The lines logged inside a ``with``."""
+
+    def __enter__(self) -> list[str]:
+        self.lines: list[str] = []
+        logging.getLogger("srl").addHandler(self)
+        return self.lines
+
+    def __exit__(self, *_) -> None:
+        logging.getLogger("srl").removeHandler(self)
+
+    def emit(self, record) -> None:
+        self.lines.append(record.getMessage())
+
 
 
 def check(label: str, condition: bool, detail: str = "") -> None:
@@ -225,6 +242,19 @@ llm.fail = {"critic"}
 check("a failed step fails the run", worker.run_once().status == "failed")
 it = items(book)["Протокол итератора"]
 check("…and the item says so", it["run"]["status"] == "failed" and it["run"]["error"])
+inside = JobRepository(engine).get(USER, it["run"]["id"])
+check("…without the inner reason, which stays in the base (Р92)",
+      it["run"]["error"] == "The run failed." and "critic" in inside.error
+      and "critic: down" not in http.get(f"/api/runs/{inside.id}").text,
+      http.get(f"/api/runs/{inside.id}").text)
+with Caught() as lines:
+    sent = http.post("/api/client-errors", json={
+        "where": "upload", "app": "android", "reason": "Could not retrieve\nfile"})
+    refused = http.post("/api/extract", files={"file": ("a.bin", b"\x00\x01", "application/x-thing")})
+check("a failure on the phone is one line of the log", sent.status_code == 204
+      and any("upload [android]: Could not retrieve file" in x for x in lines), str(lines))
+check("a refused file is logged without its name",
+      any("Unsupported file type" in x and "a.bin" not in x for x in lines), f"{refused.status_code} {refused.text} {lines}")
 check("…while the material's own run stays done",
       http.get(f"/api/sources/{book}").json()["run"]["status"] == "done")
 llm.fail = set()

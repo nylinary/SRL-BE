@@ -28,6 +28,7 @@ What the shapes follow (§ 6 of the journal), so a reader does not have to infer
 
 from __future__ import annotations
 
+import logging
 import re
 import time
 from datetime import datetime, timezone
@@ -78,6 +79,12 @@ _LONE_P = re.compile(r"^<p>(.*)</p>$", re.DOTALL)
 class SourceIn(BaseModel):
     title: str = ""
     text: str
+
+
+class ClientErrorIn(BaseModel):
+    where: str = Field(max_length=40)
+    reason: str = Field(max_length=500)
+    app: str = Field(default="", max_length=120)
 
 
 class ExtractUrlIn(BaseModel):
@@ -146,6 +153,17 @@ def _has_answer(card: Card) -> bool:
     return bool(doc_to_text(card.answer).strip())
 
 
+log = logging.getLogger("srl.api")
+RUN_FAILED = "The run failed."
+
+
+def log_refused(what: str, error: Exception) -> None:
+    """Why a file or a link was not read: the person gets the short text, the log the cause."""
+    cause = error.__cause__
+    log.warning("extract refused %s: %s%s", what, error,
+                f" ({type(cause).__name__}: {str(cause)[:300]})" if cause else "")
+
+
 def build_router(*, settings, store, cards, reading) -> APIRouter:
     engine = store.engine
     sources = SourceRepository(engine)
@@ -162,6 +180,7 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
 
     def run_out(job) -> dict:
         payload = job.payload or {}
+        last_pass = payload.get("last_pass")
         return {
             "id": job.id,
             "source_id": payload.get("source_id"),
@@ -169,9 +188,10 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
             "item": payload.get("item"),
             "status": job.status,          # pending|running|waiting|done|failed
             "passes": job.attempts,
-            "last_pass": payload.get("last_pass"),
+            # What went wrong inside stays in `jobs.error` and the log (Р92).
+            "last_pass": {k: v for k, v in last_pass.items() if k != "errors"} if last_pass else None,
             "waiting_on": len(payload.get("waiting_on") or []),
-            "error": job.error,
+            "error": RUN_FAILED if job.error else "",
             "created_at": job.created_at,
             "started_at": job.started_at or None,
             "finished_at": job.finished_at or None,
@@ -269,7 +289,7 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
                 "cards": int(cards.get(topic_id, 0)),
                 "passages_ready": len(mine & ready),    # only while its cards are being made
                 "run": job and {"id": job.id, "stage": job.payload.get("stage"),
-                                "status": job.status, "error": job.error},
+                                "status": job.status, "error": RUN_FAILED if job.error else ""},
             })
         return out
 
@@ -352,8 +372,16 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
                 extract_file, file.filename or "", data, file.content_type or "")
         except ExtractError as error:
             status = 413 if len(data) > MAX_UPLOAD_BYTES else 400
+            log_refused(f"a file of {len(data)} bytes, {(file.content_type or '')[:80]!r}", error)
             raise HTTPException(status_code=status, detail=str(error)) from error
         return result.out()
+
+    @router.post("/api/client-errors", status_code=204)
+    def client_error(body: ClientErrorIn, user: User = Depends(get_current_user)):
+        """A failure the server can't see by itself (the app could not open a file): one log
+        line. Stored nowhere; the person is shown "Unknown error" (Р92)."""
+        line = " ".join(f"{body.where} [{body.app}]: {body.reason}".split())
+        logging.getLogger("srl.client").warning("user %s, %s", user.id, line)
 
     @router.post("/api/extract/url")
     def extract_link(body: ExtractUrlIn, user: User = Depends(get_current_user)):
@@ -363,6 +391,7 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
         try:
             return extract_url(body.url).out()
         except ExtractError as error:
+            log_refused("a Google Docs link", error)
             raise HTTPException(status_code=400, detail=str(error)) from error
 
     @router.post("/api/sources/from-card", status_code=201)
@@ -481,8 +510,8 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
         elif not on_demand or find_item(meta, item) is None:
             raise HTTPException(status_code=409, detail="The plan has no such topic to learn.")
         if not settings.ai_configured:
-            raise HTTPException(status_code=503,
-                                detail="The AI pipeline is not configured on this server.")
+            log.error("a run was refused: the AI provider is not configured")
+            raise HTTPException(status_code=503, detail="Making cards is unavailable.")
         if stage == "plan" and not on_demand:
             sources.merge_meta(user.id, source_id, {"on_demand": True})
         job, created = jobs.enqueue_run(user.id, source_id, stage=stage, item=item)

@@ -119,6 +119,7 @@ class Worker:
             status = JobRepository.WAITING
         elif run.errors:
             status = JobRepository.FAILED
+            log.warning("run %s failed: %s", job.id, "; ".join(run.errors))
         else:
             status = JobRepository.DONE
         return self.jobs.finish_run(

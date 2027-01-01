@@ -71,6 +71,7 @@ scoped to the caller: another owner's id answers `404`.
 | POST | `/api/sources` | 🔐 | `{title?, text}` → `201` source. `400` empty · `413` over 800 000 characters |
 | POST | `/api/extract` | 🔐 | Multipart `file` (PDF, TXT/MD, DOCX, PNG/JPEG/WEBP/HEIC… image) → `{title, text, kind, ocr, chars}`. Stores nothing: the client creates the source from the text. `400` unreadable/unsupported · `413` over 20 MB. See [extraction.md](extraction.md) |
 | POST | `/api/extract/url` | 🔐 | `{url}` of a Google Docs document shared to anyone with the link → same shape, `kind='gdoc'`. `400` with a sharing hint otherwise |
+| POST | `/api/client-errors` | 🔐 | `{where, reason, app?}`: a failure the server can't see by itself → one line of the `srl.client` log, `204`. Stored nowhere ([logic.md](logic.md), section 13) |
 | POST | `/api/sources/from-card` | 🔐 | `{card_id}` → the card's answer as Markdown becomes material (`kind='legacy_card'`). `201`, or `200` with the existing source if that card was already ingested. `400` if the card has no answer |
 | POST | `/api/sources/from-reading` | 🔐 | `{item_id}` → a reading document/extract becomes material. `201` |
 | GET | `/api/sources/{id}/text` | 🔐 | The material to read (Р71): `{id, title, topics:[{id, title, passages[]}], html}` — the texts of the topics it became, subtopics after their parent; `html` = the text as added, only while there are no topics |
@@ -82,8 +83,9 @@ scoped to the caller: another owner's id answers `404`.
 A **run**: `{id, source_id, status, passes, last_pass, waiting_on, error, created_at,
 started_at, finished_at}`. `status` is `pending` → `running` → `done` | `waiting` (handoff
 answers outstanding; moves on by itself once one appears) | `failed`. `last_pass` is
-`{ran:{step:n}, skipped:{step:n}, errors:[…], waiting, calls, usd, usd_estimated, seconds,
+`{ran:{step:n}, skipped:{step:n}, waiting, calls, usd, usd_estimated, seconds,
 provider}`. `waiting_on` is a count.
+`error` is empty or the same "The run failed.": the reason stays in `jobs.error` and the log (Р92).
 
 **`produced`**: `{topics, passages, facts, atoms, atoms_archived, synthesis, lists, bridges}` — what this
 source has turned into so far. Topics are counted where the source created them; a topic

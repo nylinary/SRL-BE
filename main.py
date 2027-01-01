@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import html
 import json
+import logging
 import random
 import re
 import secrets
@@ -69,6 +70,15 @@ async def lifespan(_app):
     finally:
         if worker is not None:
             worker.stop()
+
+
+log = logging.getLogger("srl.api")
+
+
+def refuse(status: int, detail: str, error: Exception) -> HTTPException:
+    """An answer without the inner reason; that one goes to the log (Р92)."""
+    log.warning("%s (%d): %s: %s", detail, status, type(error).__name__, error)
+    return HTTPException(status_code=status, detail=detail)
 
 
 app = FastAPI(title="SRL API", lifespan=lifespan)
@@ -395,7 +405,7 @@ def auth_login(provider: str, redirect: str | None = None, poll: str | None = No
         try:
             return RedirectResponse(oauth.authorize_url(provider, state))
         except OAuthError as error:
-            raise HTTPException(status_code=500, detail=str(error)) from error
+            raise refuse(500, "Sign-in is unavailable.", error) from error
     # `redirect` lets the browser extension (its chromiumapp.org URL) or the mobile app
     # (srl://, exp:// in dev) receive the token instead of the web app. It's carried (signed) in the state and validated on return.
     dest = redirect if _valid_ext_redirect(redirect) else None
@@ -403,7 +413,7 @@ def auth_login(provider: str, redirect: str | None = None, poll: str | None = No
     try:
         return RedirectResponse(oauth.authorize_url(provider, state))
     except OAuthError as error:
-        raise HTTPException(status_code=500, detail=str(error)) from error
+        raise refuse(500, "Sign-in is unavailable.", error) from error
 
 
 @app.get("/api/auth/{provider}/callback")
@@ -428,9 +438,10 @@ def auth_callback(provider: str, code: str | None = None, state: str | None = No
             ok = auth_poll.deliver(poll_id, token)
             return HTMLResponse(_poll_done_page(ok))
     except (AuthError, OAuthError) as err:
+        log.warning("sign-in through %s failed: %s: %s", provider, type(err).__name__, err)
         if poll_id:
             return HTMLResponse(_poll_done_page(False))
-        return _to_app(_append(dest, "error", type(err).__name__))
+        return _to_app(_append(dest, "error", "login_failed"))
     return _to_app(_append(dest, "token", token))
 
 
@@ -714,11 +725,11 @@ def optimizer_run(user: User = Depends(get_current_user)):
     try:
         return optimizer.run(user.id)
     except OptimizerUnavailable as error:
-        raise HTTPException(status_code=501, detail=str(error)) from error
+        raise refuse(501, "The optimizer is unavailable.", error) from error
     except NotEnoughReviews as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
     except Exception as error:
-        raise HTTPException(status_code=500, detail=f"Optimisation failed: {error}") from error
+        raise refuse(500, "Optimisation failed.", error) from error
 
 
 # ------------------------------------------------------------------- admin
@@ -741,7 +752,7 @@ def import_gitbook(user: User = Depends(require_admin)):
     try:
         questions = source.load(force=True)
     except SourceError as error:
-        raise HTTPException(status_code=503, detail=str(error)) from error
+        raise refuse(503, "The source is unavailable.", error) from error
 
     src = settings.source_dir
     live = cards.all(user.id)
@@ -813,7 +824,7 @@ def asset(path: str = Query(..., description="Repository-relative asset path")):
     try:
         content, content_type = source.fetch_asset(path)
     except SourceError as error:
-        raise HTTPException(status_code=404, detail=str(error)) from error
+        raise refuse(404, "Not found", error) from error
     return Response(
         content=content,
         media_type=content_type,

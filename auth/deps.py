@@ -31,7 +31,7 @@ def get_current_user(
     try:
         payload = read_session(creds.credentials)
     except AuthError as error:
-        raise HTTPException(status_code=401, detail=str(error)) from error
+        raise HTTPException(status_code=401, detail="Not authenticated") from error
     assert _users is not None, "auth.deps.bind_users was not called"
     user = _users.get(payload["sub"])
     if user is None:
