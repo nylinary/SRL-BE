@@ -43,7 +43,16 @@ from auth.deps import get_current_user
 from content import doc_to_text, markdown_to_doc, render_doc
 from gitbook.activity import PERIODS, activity
 from gitbook.graph import LEARNABLE, GraphService, descendants_map, setting
-from gitbook.knowledge import CardPoint, Fact, FactTopic, Passage, Topic, TopicEdge
+from gitbook.knowledge import (
+    CardPoint,
+    Fact,
+    FactTopic,
+    Job,
+    Passage,
+    Source,
+    Topic,
+    TopicEdge,
+)
 from gitbook.knowledge_store import (
     GraphRepository,
     JobRepository,
@@ -55,10 +64,13 @@ from gitbook.models import Card, Review, User
 from gitbook.sky_video import MAX_STARS, Star, render
 from gitbook.study import StudyPlanner
 from gitbook.synthesis import SynthesisError, SynthesisService
+from pipeline.on_demand import find_item
 
-# A source is read whole by several steps (plan, split); past this it stops being "a
-# topic's material" and starts being a book, which the plan step was not designed for.
-MAX_SOURCE_CHARS = 200_000
+# A whole book, about 350 pages: on request (Р90) it is read whole once, for its plan.
+MAX_SOURCE_CHARS = 800_000
+# Made whole, a material is read by every topic's split; past this that is a book, which
+# that way was not designed for.
+MAX_WHOLE_CHARS = 200_000
 
 _LONE_P = re.compile(r"^<p>(.*)</p>$", re.DOTALL)
 
@@ -70,6 +82,13 @@ class SourceIn(BaseModel):
 
 class ExtractUrlIn(BaseModel):
     url: str
+
+
+class RunIn(BaseModel):
+    # Without a stage the whole material is made at once. On request (Р90): first its plan,
+    # then one topic's text, then that topic's cards.
+    stage: Literal["plan", "text", "cards"] | None = None
+    item: str | None = None     # the topic's key in the plan, for text and cards
 
 
 class FromCardIn(BaseModel):
@@ -146,6 +165,8 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
         return {
             "id": job.id,
             "source_id": payload.get("source_id"),
+            "stage": payload.get("stage"),  # plan|text|cards; null: the whole material
+            "item": payload.get("item"),
             "status": job.status,          # pending|running|waiting|done|failed
             "passes": job.attempts,
             "last_pass": payload.get("last_pass"),
@@ -162,7 +183,9 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
                 Passage.user_id == source.user_id, Passage.source_id == source.id).limit(1)).first() is not None
 
     def source_out(source, *, with_text: bool = False) -> dict:
-        latest = jobs.runs(source.user_id, source_id=source.id, limit=1)
+        on_demand = bool((source.meta or {}).get("on_demand"))
+        # On request the material's own run is its plan; the topics' runs are their own.
+        latest = jobs.runs(source.user_id, source_id=source.id, limit=1, items=not on_demand)
         out = {
             "id": source.id,
             "kind": source.kind,
@@ -171,6 +194,7 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
             "created_at": source.created_at,
             "run": run_out(latest[0]) if latest else None,
             # Topics can come without any run (seeded dev data): the client shows "done" then.
+            "on_demand": on_demand,
             "has_topics": bool(latest and latest[0].status == "done") or _has_passages(source),
         }
         if with_text:
@@ -205,6 +229,61 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
         heading = (p.source_span or {}).get("heading", "")
         return {"id": p.id, "position": p.position, "heading": heading,
                 "text": p.text, "html": render_doc(markdown_to_doc(p.text))}
+
+    def plan_items(source) -> list[dict]:
+        """The plan of a material learnt on request, and how far each topic has got (Р90)."""
+        meta = source.meta or {}
+        plan, built = meta.get("plan") or {}, meta.get("built") or {}
+        runs: dict[str, object] = {}
+        for job in jobs.runs(source.user_id, source_id=source.id, limit=None):
+            runs.setdefault((job.payload or {}).get("item"), job)     # newest first
+        ids = list(built.values())
+        with Session(engine) as session:
+            alive = set(session.exec(select(Topic.id).where(
+                Topic.user_id == source.user_id, Topic.id.in_(ids))).all())
+            parts: dict[str, set[str]] = {}
+            for topic_id, passage_id in session.exec(select(Passage.topic_id, Passage.id).where(
+                    Passage.user_id == source.user_id, Passage.topic_id.in_(ids))).all():
+                parts.setdefault(topic_id, set()).add(passage_id)
+            cards = dict(session.exec(select(Card.topic_id, func.count()).where(
+                Card.user_id == source.user_id, Card.archived == False,  # noqa: E712
+                Card.kind.in_(("atomic", "list")), Card.topic_id.in_(ids))
+                .group_by(Card.topic_id)).all())
+            busy = {built.get(key) for key, job in runs.items()
+                    if job.status in JobRepository.ACTIVE and job.payload.get("stage") == "cards"}
+            waited = [p for t in busy for p in parts.get(t, ())]
+            ready = set(session.exec(select(Job.payload["passage_id"].astext).where(
+                Job.user_id == source.user_id, Job.kind == "critic", Job.status == "done",
+                Job.payload["passage_id"].astext.in_(waited))).all()) if waited else set()
+        out = []
+        for n, row in enumerate(plan.get("topics") or []):
+            key = str(n)
+            topic_id = built.get(key) if built.get(key) in alive else None
+            job = runs.get(key)
+            mine = parts.get(topic_id, set())
+            out.append({
+                "key": key, "parent": row.get("parent_key"),
+                "title": row["title"], "description": row["description"],
+                "topic_id": topic_id,
+                "passages": len(mine),
+                "cards": int(cards.get(topic_id, 0)),
+                "passages_ready": len(mine & ready),    # only while its cards are being made
+                "run": job and {"id": job.id, "stage": job.payload.get("stage"),
+                                "status": job.status, "error": job.error},
+            })
+        return out
+
+    def drafts(user_id: str) -> dict[str, dict]:
+        """Topics of plans learnt on request, by topic: where "Learn" leads while a topic has
+        no cards yet. Only the sources' meta is read, their texts are long."""
+        with Session(engine) as session:
+            rows = session.exec(select(Source.id, Source.meta).where(
+                Source.user_id == user_id,
+                Source.meta["on_demand"].astext == "true")).all()
+        return {topic_id: {"source_id": source_id, "item": key}
+                for source_id, meta in rows
+                for key, topic_id in (meta.get("built") or {}).items()
+                if find_item(meta, key)}
 
     def produced_by(user_id: str, source_id: str) -> dict:
         """What a source has turned into so far — the run screen's numbers."""
@@ -312,14 +391,17 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
                                  meta={"reading_item_id": item.id}))
 
     @router.get("/api/sources/{source_id}")
-    def get_source(source_id: str, user: User = Depends(get_current_user)):
+    def get_source(source_id: str, text: bool = True,
+                   user: User = Depends(get_current_user)):
+        """``text=false`` leaves the material's text out, for a screen that polls."""
         source = sources.get(user.id, source_id)
         if source is None:
             raise HTTPException(status_code=404, detail="Not found")
         plan = (source.meta or {}).get("plan")
         return {
-            **source_out(source, with_text=True),
+            **source_out(source, with_text=text),
             "plan": plan,
+            "items": plan_items(source) if (source.meta or {}).get("on_demand") else [],
             "produced": produced_by(user.id, source.id),
             "runs": [run_out(j) for j in jobs.runs(user.id, source_id=source.id)],
         }
@@ -369,18 +451,41 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
         }
 
     @router.post("/api/sources/{source_id}/runs", status_code=202)
-    def start_run(source_id: str, user: User = Depends(get_current_user)):
-        """Queue the pipeline over this source. One active run per source.
+    def start_run(source_id: str, body: RunIn | None = None,
+                  user: User = Depends(get_current_user)):
+        """Queue the pipeline over this source: whole, or one stage of it on request (Р90).
+        One active run per source and topic.
 
         Safe to call again at any time: every step resumes from its own output, so a
         second run over a processed source does nothing and costs nothing.
         """
-        if sources.get(user.id, source_id) is None:
+        source = sources.get(user.id, source_id)
+        if source is None:
             raise HTTPException(status_code=404, detail="Not found")
+        stage, item = (body.stage, body.item) if body else (None, None)
+        meta = source.meta or {}
+        on_demand = bool(meta.get("on_demand"))
+        if stage is None:
+            if on_demand:
+                raise HTTPException(status_code=409,
+                                    detail="This material is learnt topic by topic.")
+            if len(source.text) > MAX_WHOLE_CHARS:
+                raise HTTPException(status_code=413, detail=(
+                    f"Too long to make whole: at most {MAX_WHOLE_CHARS} characters."))
+        elif stage == "plan":
+            item = None
+            if not on_demand and (_has_passages(source) or meta.get("plan")
+                                  or jobs.runs(user.id, source_id=source_id, limit=1)):
+                raise HTTPException(status_code=409,
+                                    detail="This material is already being made whole.")
+        elif not on_demand or find_item(meta, item) is None:
+            raise HTTPException(status_code=409, detail="The plan has no such topic to learn.")
         if not settings.ai_configured:
             raise HTTPException(status_code=503,
                                 detail="The AI pipeline is not configured on this server.")
-        job, created = jobs.enqueue_run(user.id, source_id)
+        if stage == "plan" and not on_demand:
+            sources.merge_meta(user.id, source_id, {"on_demand": True})
+        job, created = jobs.enqueue_run(user.id, source_id, stage=stage, item=item)
         body = {**run_out(job), "created": created}
         return body if created else JSONResponse(status_code=200, content=body)
 
@@ -431,6 +536,7 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
                     Card.kind.in_(("atomic", "list", "synthesis")))).all()
         schedules = store.schedules(user.id)
         progress = graph_view.progress(user.id)
+        draft = drafts(user.id)
 
         facts_by: dict[str, dict[str, int]] = {}
         for topic_id, importance, n in fact_counts:
@@ -483,6 +589,8 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
             "core_facts": facts_by.get(t.id, {}).get("core", 0),
             **stats.get(t.id, {"atoms": 0, "new": 0, "due": 0, "learned": 0}),
             "synthesis_card_id": synthesis.get(t.id),
+            # Has its text but no cards yet: "Learn" opens the text, which offers them (Р90).
+            "draft": None if stats.get(t.id) else draft.get(t.id),
             "progress": progress.get(t.id, {}).get("progress"),
             "facts_total": len(set().union(*(fact_ids.get(x, set()) for x in subtree(t.id)))),
             **study_totals(available, subtree(t.id)),
@@ -561,6 +669,7 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
             "scope": topic.scope,
             "description": topic.description,
             "source_id": topic.source_id,
+            "draft": None if live_atom or list_cards else drafts(user.id).get(topic.id),
             "parents": [{"id": i, "title": titles.get(i, "")}
                         for i in graph.parents(user.id, topic.id)],
             # In the catalogue's order, which `titles` keeps: the edges have none of their own.

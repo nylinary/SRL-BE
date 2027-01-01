@@ -115,6 +115,36 @@ except LlmError as error:
     check("an unknown role is rejected before any call", "Unknown role" in str(error))
 check("usage log starts empty", claude.cost_report() == [])
 
+
+class FakeMessages:
+    """Records how the adapter asked; answers through either way."""
+
+    def __init__(self):
+        self.asked = []
+
+    def answer(self, way, request):
+        self.asked.append((way, request))
+        return type("R", (), {"parsed_output": request["output_format"](statements=[]), "usage": None})()
+
+    def parse(self, **request):
+        return self.answer("parse", request)
+
+    def stream(self, **request):
+        from contextlib import nullcontext
+        done = self.answer("stream", request)
+        return nullcontext(type("S", (), {"get_final_message": lambda self: done})())
+
+
+big = AnthropicProvider(api_key="dummy")
+big._client = type("C", (), {"messages": FakeMessages()})()
+big.ask("outline", Facts, "x", source="book", max_tokens=64_000)
+big.ask("split", Facts, "x", source="part")
+(way1, req1), (way2, req2) = big._client.messages.asked
+check("a long answer is streamed, a usual one is not", (way1, way2) == ("stream", "parse"))
+check("the outline's source is not cached, the split's is",
+      "cache_control" not in req1["messages"][0]["content"][0]
+      and "cache_control" in req2["messages"][0]["content"][0])
+
 print("handoff provider")
 with tempfile.TemporaryDirectory() as tmp:
     handoff = HandoffProvider(root=tmp)

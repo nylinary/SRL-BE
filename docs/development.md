@@ -63,6 +63,8 @@ TEST_DATABASE_URL=postgresql://postgres@localhost:5432/qt_test \
 TEST_DATABASE_URL=postgresql://postgres@localhost:5432/qt_test \
   uv run python tests/test_pipeline.py     # the pipeline against a stub provider
 TEST_DATABASE_URL=postgresql://postgres@localhost:5432/qt_test \
+  uv run python tests/test_on_demand.py    # one topic at a time: plan, text, cards (Р90)
+TEST_DATABASE_URL=postgresql://postgres@localhost:5432/qt_test \
   uv run python tests/test_study.py        # picker, run queue, worker on handoff, API
 TEST_DATABASE_URL=postgresql://postgres@localhost:5432/qt_test \
   uv run python tests/test_synthesis.py    # every branch of the synthesis checklist

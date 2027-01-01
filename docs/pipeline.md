@@ -60,7 +60,7 @@ pending ─claim─▶ running ─one pass─▶ done      nothing waits, nothin
    └──── an awaited answer appears / POST /api/runs/{id}/retry ────┘
 ```
 
-- **One active run per source.** Two passes at once would race each other's "does my
+- **One active run per source** (per topic, on request). Two passes at once would race each other's "does my
   output exist yet?" guards; queuing again returns the active run instead.
 - **A waiting run advances by itself.** It stores the request stems it waits on
   (`payload.waiting_on`); on every tick the worker asks the handoff provider whether any
@@ -78,6 +78,29 @@ checks (`JobRepository.has_done`) cannot mistake one for the other.
 
 > The CLI `run` does not go through the queue. Running it on a source the worker is
 > processing at the same moment is the race the one-run rule prevents — don't.
+
+## On request: one topic at a time (Р90)
+
+`pipeline/on_demand.py`. What the phone app does since 1.1.2027; the rules as the learner sees
+them are in [logic.md](logic.md) § 8. A run with a `stage` does one piece:
+
+| `payload.stage` | Steps | Output |
+|---|---|---|
+| `plan` | `outline` | `sources.meta.plan`: topics in two levels, each with `spans` (places in the text); no `topics` rows |
+| `text` + `item` | `item` (the topic and its parent, `sources.meta.built`), `split` over the item's spans | the topic, its passages |
+| `cards` + `item` | `facts`, `cards`, `critic`, `synthesis`, `lists`, `dedupe`, `link`, `bridge`, all for this topic | its cards and edges |
+
+- `item` is the topic's index in `meta.plan.topics`. `meta.on_demand` marks such a source; it
+  cannot be run whole, and a source already run whole cannot be planned.
+- **One active run per source and item.** Creating topics is serialised per owner with an
+  advisory lock, so two items asked for together share one parent.
+- **Two lanes.** The worker has two threads: one takes any run, the other only `plan` and
+  `text`, so a topic's cards (minutes) never hold up another topic's text.
+- `dedupe` and `link` are logged per `topic_id` here, per `source_id` in a whole run. `dedupe`
+  never archives a card that has been answered. A bridge to a topic without facts waits for
+  that topic's own cards.
+- `outline` is streamed (up to 64 000 output tokens) and its source is not written to the
+  prompt cache: nothing re-reads it.
 
 ## Lists with code inside
 
@@ -282,7 +305,8 @@ the wrong fact.
 
 ## Tests
 
-`uv run python tests/test_pipeline.py` (needs Postgres, targets a `*_test` database).
+`uv run python tests/test_on_demand.py` and
+`uv run python tests/test_pipeline.py` (need Postgres, targets a `*_test` database).
 A stub provider returns canned answers per role, so what is tested is the mechanics:
 the chain lands in the database with its bindings, `parent` becomes an edge, a second run
 changes nothing, a withheld answer stops that branch and only that branch, both tiers of

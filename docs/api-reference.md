@@ -67,15 +67,15 @@ scoped to the caller: another owner's id answers `404`.
 
 | Method | Path | Auth | Notes |
 |--------|------|:---:|-------|
-| GET | `/api/sources` | 🔐 | Newest first → `{sources:[{id, kind, title, chars, created_at, run, has_topics}]}`; `run` is the latest run or `null`; `has_topics` — the source already has passages (also without any run, e.g. seeded data) |
-| POST | `/api/sources` | 🔐 | `{title?, text}` → `201` source. `400` empty · `413` over 200 000 characters |
+| GET | `/api/sources` | 🔐 | Newest first → `{sources:[{id, kind, title, chars, created_at, run, on_demand, has_topics}]}`; `run` is the latest run or `null` (on request: the latest run of the plan); `has_topics` — the source already has passages (also without any run, e.g. seeded data) |
+| POST | `/api/sources` | 🔐 | `{title?, text}` → `201` source. `400` empty · `413` over 800 000 characters |
 | POST | `/api/extract` | 🔐 | Multipart `file` (PDF, TXT/MD, DOCX, PNG/JPEG/WEBP/HEIC… image) → `{title, text, kind, ocr, chars}`. Stores nothing: the client creates the source from the text. `400` unreadable/unsupported · `413` over 20 MB. See [extraction.md](extraction.md) |
 | POST | `/api/extract/url` | 🔐 | `{url}` of a Google Docs document shared to anyone with the link → same shape, `kind='gdoc'`. `400` with a sharing hint otherwise |
 | POST | `/api/sources/from-card` | 🔐 | `{card_id}` → the card's answer as Markdown becomes material (`kind='legacy_card'`). `201`, or `200` with the existing source if that card was already ingested. `400` if the card has no answer |
 | POST | `/api/sources/from-reading` | 🔐 | `{item_id}` → a reading document/extract becomes material. `201` |
 | GET | `/api/sources/{id}/text` | 🔐 | The material to read (Р71): `{id, title, topics:[{id, title, passages[]}], html}` — the texts of the topics it became, subtopics after their parent; `html` = the text as added, only while there are no topics |
-| GET | `/api/sources/{id}` | 🔐 | The source with `text`, the stored `plan` (or `null`), `produced` (below) and all its `runs` |
-| POST | `/api/sources/{id}/runs` | 🔐 | Queue the pipeline over it → `202 {…run, created:true}`. If a run of this source is already pending/running/waiting → `200` with **that** run, `created:false`. `503` if no LLM provider is configured |
+| GET | `/api/sources/{id}` | 🔐 | The source with `text` (left out with `?text=false`), the stored `plan` (or `null`), `produced` (below), all its `runs`, and `items`: on request (Р90), the plan's topics `{key, parent, title, description, topic_id, passages, cards, passages_ready, run:{id, stage, status, error}\|null}`; `passages_ready` counts only while the topic's cards are being made |
+| POST | `/api/sources/{id}/runs` | 🔐 | Queue the pipeline over it: whole without a body, or `{stage: "plan"\|"text"\|"cards", item?}` for one step on request (Р90; `item` = a `key` of `items`, a topic without subtopics) → `202 {…run, created:true}`. If a run of this source is already pending/running/waiting → `200` with **that** run, `created:false` (one per source and item). `409` if the material is handled the other way or the plan has no such topic · `413` whole, over 200 000 characters · `503` if no LLM provider is configured |
 | GET | `/api/runs/{id}` | 🔐 | The run plus `produced` — poll this |
 | POST | `/api/runs/{id}/retry` | 🔐 | Queue a `failed`, `waiting` or `done` run again (steps resume from their output, so nothing is redone). `409` while it is pending/running |
 

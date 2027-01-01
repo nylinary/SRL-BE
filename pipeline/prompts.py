@@ -73,6 +73,41 @@ Invent nothing. Every topic must be supported by text that is actually there.
 {LANGUAGE_RULE}"""
 
 
+def outline(title: str) -> str:
+    """The contents of a material for learning on request (Р90): topics, subtopics, and
+    where each one's text is. Nothing else of the material is generated at this point."""
+    return f"""The source is study material titled "{title}", possibly a whole book. It is
+cut into numbered blocks: a line like [[12]] opens block 12. The numbers are not part of
+the text.
+
+Lay out its contents as topics and subtopics. The learner will see this list, pick one
+subtopic and study only that one, so nothing else is written now. Rules:
+
+- two levels at most: a topic, and its subtopics with `parent` set to the topic's exact
+  title. Follow the material's own chapters and order where it has them;
+- a topic without subtopics, and every subtopic, is one sitting: usually 5 to 15 separate
+  facts, never more than 20. Anything larger is divided further;
+- a topic with subtopics is only a heading. Everything it says, its introduction included,
+  belongs to one of its subtopics. Never give a topic a single subtopic;
+- if the material is really one topic of that size, return exactly one;
+- a title says what the text is about and makes sense on its own, outside this material:
+  not "Introduction", not "Chapter 3";
+- `scope`: one or two sentences, what belongs and what does not;
+- `description` is for the learner and stands under the title. One plain sentence of 8 to
+  16 words: what they will understand or be able to do. Do not repeat the title, do not
+  advertise;
+- `expected_facts`: how many separate, memorisable facts the text supports. For a topic
+  with subtopics, the sum of theirs;
+- `blocks`: the blocks that hold the text of this topic, the edge ones included when the
+  text starts or ends in the middle of a block. Empty for a topic with subtopics;
+- contents pages, indexes, bibliographies, prefaces and advertising are not topics. Say
+  in `dropped` what you left out.
+
+Invent nothing. Every topic must be supported by text that is actually there.
+
+{LANGUAGE_RULE}"""
+
+
 def judge_same_topic(a_title: str, a_scope: str, b_title: str, b_scope: str) -> str:
     """Step 3 — the grey zone of topic reuse, where vectors are not decisive."""
     return f"""Two topics are close enough that it is unclear whether they are the same

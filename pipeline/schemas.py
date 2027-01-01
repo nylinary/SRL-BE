@@ -50,6 +50,31 @@ class TopicPlan(BaseModel):
     )
 
 
+class BlockRange(BaseModel):
+    first: int = Field(description="Number of the first block, as marked in the source")
+    last: int = Field(description="Number of the last block, included")
+
+
+class OutlinedTopic(PlannedTopic):
+    """A planned topic that also knows which part of the material it is about (Р90)."""
+
+    blocks: list[BlockRange] = Field(
+        description="Where in the source this topic's text is. Usually one range. Empty "
+                    "for a topic that has subtopics"
+    )
+
+
+class Outline(BaseModel):
+    """The contents of a material, shown before anything is generated (Р90)."""
+
+    language: str = Field(description="Language of the material, as an ISO code: ru, en…")
+    topics: list[OutlinedTopic]
+    dropped: str = Field(
+        default="",
+        description="What was deliberately left out of the plan, and why. Empty if nothing",
+    )
+
+
 class SameThing(BaseModel):
     """Step 3/5 — the judge, asked only about the grey zone between the thresholds."""
 

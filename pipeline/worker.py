@@ -38,6 +38,7 @@ from gitbook.knowledge_store import (
     TopicRepository,
 )
 
+from .on_demand import run_stage
 from .steps import Context, run_source
 
 log = logging.getLogger("srl.worker")
@@ -59,14 +60,18 @@ class Worker:
         self._llm_factory = llm_factory or (lambda: get_llm(settings))
         self._embedder = embedder
         self._stop = threading.Event()
-        self._thread: threading.Thread | None = None
+        self._threads: list[threading.Thread] = []
+        self._embedder_lock = threading.Lock()
 
     # ----------------------------------------------------------------- one tick
 
-    def run_once(self) -> object | None:
-        """Requeue answered runs, then claim and execute one. Returns the run or None."""
+    def run_once(self, *, quick: bool = False) -> object | None:
+        """Requeue answered runs, then claim and execute one. Returns the run or None.
+
+        ``quick``: only a plan or one topic's text."""
         self.requeue_answered()
-        job = self.jobs.claim_run(stale_seconds=self.settings.job_stale_seconds)
+        job = self.jobs.claim_run(stale_seconds=self.settings.job_stale_seconds,
+                                  quick=quick)
         if job is None:
             return None
         return self.process(job)
@@ -99,7 +104,9 @@ class Worker:
                                         error=f"source {source_id} no longer exists")
         started = time.time()
         try:
-            run = run_source(ctx, source)
+            stage = (job.payload or {}).get("stage")
+            run = run_stage(ctx, source, stage, job.payload.get("item")) if stage \
+                else run_source(ctx, source)
         except Exception as error:  # a bug or an outage, not an expected stop
             log.exception("run %s crashed", job.id)
             return self.jobs.finish_run(
@@ -121,9 +128,10 @@ class Worker:
         )
 
     def _context(self, user_id: str) -> Context:
-        if self._embedder is None:
-            self._embedder = get_embedder(self.settings.embeddings_provider,
-                                          self.settings.embeddings_model)
+        with self._embedder_lock:
+            if self._embedder is None:
+                self._embedder = get_embedder(self.settings.embeddings_provider,
+                                              self.settings.embeddings_model)
         engine = self.engine
         return Context(
             user_id=user_id, llm=self._llm_factory(), embedder=self._embedder,
@@ -135,25 +143,32 @@ class Worker:
 
     # --------------------------------------------------------------- the loop
 
-    def start(self) -> threading.Thread:
-        """Poll in a daemon thread until :meth:`stop`."""
-        if self._thread is not None and self._thread.is_alive():
-            return self._thread
+    def start(self) -> None:
+        """Poll in two daemon threads until :meth:`stop`.
+
+        One takes any run. The other takes only plans and texts: a topic's cards are made
+        for minutes, and someone who opened the next topic must not wait for them (Р90)."""
+        if any(t.is_alive() for t in self._threads):
+            return
         self._stop.clear()
-        self._thread = threading.Thread(target=self.loop, name="srl-jobs", daemon=True)
-        self._thread.start()
-        return self._thread
+        self._threads = [
+            threading.Thread(target=self.loop, name="srl-jobs", daemon=True),
+            threading.Thread(target=self.loop, kwargs={"quick": True},
+                             name="srl-jobs-quick", daemon=True),
+        ]
+        for thread in self._threads:
+            thread.start()
 
     def stop(self, timeout: float = 5.0) -> None:
         self._stop.set()
-        if self._thread is not None:
-            self._thread.join(timeout)
+        for thread in self._threads:
+            thread.join(timeout)
 
-    def loop(self) -> None:
+    def loop(self, *, quick: bool = False) -> None:
         log.info("jobs worker started (provider %s)", self.settings.llm_provider)
         while not self._stop.is_set():
             try:
-                busy = self.run_once() is not None
+                busy = self.run_once(quick=quick) is not None
             except Exception:  # the database blinked; keep the thread alive
                 log.exception("jobs worker tick failed")
                 busy = False

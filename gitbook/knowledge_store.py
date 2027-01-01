@@ -649,12 +649,17 @@ class JobRepository:
     PENDING = "pending"
     ACTIVE = ("pending", "running", "waiting")
 
-    def enqueue_run(self, user_id: str, source_id: str) -> tuple[Job, bool]:
+    # Runs the learner waits for with the screen open; the worker has a lane for them (Р90).
+    QUICK = ("plan", "text")
+
+    def enqueue_run(self, user_id: str, source_id: str, *, stage: str | None = None,
+                    item: str | None = None) -> tuple[Job, bool]:
         """Queue a run of the pipeline over a source. Returns ``(run, created)``.
 
         At most one active run per source: two passes over the same source at once
-        would race each other's "does my output exist yet?" guards and write twice. The
-        advisory lock makes the check-then-insert atomic across web workers.
+        would race each other's "does my output exist yet?" guards and write twice. On
+        request (Р90: ``stage`` and, past the plan, the plan's ``item``) that is one per
+        item, so one topic's cards do not keep another's text waiting. The advisory lock makes the check-then-insert atomic across web workers.
         """
         with Session(self.engine) as session:
             session.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
@@ -664,13 +669,20 @@ class JobRepository:
                     Job.user_id == user_id, Job.kind == self.RUN,
                     Job.status.in_(self.ACTIVE),
                     Job.payload["source_id"].astext == source_id,
+                    Job.payload["item"].astext == item if item is not None
+                    else Job.payload["item"].astext.is_(None),
                 )
             ).first()
             if active is not None:
                 return active, False
             now = time.time()
+            payload = {"source_id": source_id}
+            if stage:
+                payload["stage"] = stage
+            if item is not None:
+                payload["item"] = item
             row = Job(id=_new_id(), user_id=user_id, kind=self.RUN, status=self.PENDING,
-                      payload={"source_id": source_id}, attempts=0, created_at=now)
+                      payload=payload, attempts=0, created_at=now)
             session.add(row)
             session.commit()
             session.refresh(row)
@@ -682,21 +694,25 @@ class JobRepository:
         return row if row is not None and row.user_id == user_id else None
 
     def runs(self, user_id: str, *, source_id: str | None = None,
-             limit: int = 50) -> list[Job]:
-        """Runs, newest first."""
+             limit: int | None = 50, items: bool = True) -> list[Job]:
+        """Runs, newest first. ``items=False`` leaves out the runs of single topics."""
         with Session(self.engine) as session:
             statement = select(Job).where(Job.user_id == user_id, Job.kind == self.RUN)
             if source_id:
                 statement = statement.where(Job.payload["source_id"].astext == source_id)
+            if not items:
+                statement = statement.where(Job.payload["item"].astext.is_(None))
             return list(session.exec(
                 statement.order_by(Job.created_at.desc()).limit(limit)).all())
 
-    def claim_run(self, *, stale_seconds: float, now: float | None = None) -> Job | None:
+    def claim_run(self, *, stale_seconds: float, now: float | None = None,
+                  quick: bool = False) -> Job | None:
         """Take the oldest runnable run, or ``None``. Safe with several workers.
 
         Runnable means ``pending``, or ``running`` for longer than ``stale_seconds`` —
         a process that died mid-pass leaves its row ``running`` forever otherwise, and
         since every step resumes from its own output, picking the run up again is safe.
+        ``quick`` takes only the runs of :data:`QUICK`.
         ``FOR UPDATE SKIP LOCKED`` lets two workers poll without taking the same row.
         """
         now = time.time() if now is None else now
@@ -709,11 +725,13 @@ class JobRepository:
                     WHERE kind = 'run' AND (
                         status = 'pending'
                         OR (status = 'running' AND started_at < :stale))
+                      AND (NOT :quick OR payload->>'stage' = ANY(:stages))
                     ORDER BY created_at
                     LIMIT 1
                     FOR UPDATE SKIP LOCKED)
                 RETURNING id
-            """), {"now": now, "stale": now - stale_seconds}).first()
+            """), {"now": now, "stale": now - stale_seconds, "quick": quick,
+                   "stages": list(self.QUICK)}).first()
             session.commit()
             if claimed is None:
                 return None

@@ -33,6 +33,14 @@ PRICES: dict[str, tuple[float, float]] = {
 }
 
 
+# Roles whose source no later step re-reads: writing it to the cache costs a quarter more
+# and buys nothing.
+UNCACHED = {"outline"}
+
+# Above this the SDK refuses a request that is not streamed (it could outlast the timeout).
+STREAM_ABOVE = 16000
+
+
 class AnthropicProvider:
     """A thin, typed wrapper over the Anthropic Messages API.
 
@@ -79,16 +87,15 @@ class AnthropicProvider:
 
         content: list[dict[str, object]] = []
         if source:
-            content.append({
-                "type": "text",
-                "text": source,
-                "cache_control": {"type": "ephemeral"},
-            })
+            block: dict[str, object] = {"type": "text", "text": source}
+            if role not in UNCACHED:
+                block["cache_control"] = {"type": "ephemeral"}
+            content.append(block)
         content.append({"type": "text", "text": instruction})
 
         extra = {"output_config": {"effort": effort}} if effort else {}
         try:
-            response = client.messages.parse(
+            request = dict(
                 model=model,
                 max_tokens=max_tokens,
                 system=system or DEFAULT_SYSTEM,
@@ -96,6 +103,11 @@ class AnthropicProvider:
                 messages=[{"role": "user", "content": content}],
                 **extra,
             )
+            if max_tokens > STREAM_ABOVE:
+                with client.messages.stream(**request) as stream:
+                    response = stream.get_final_message()
+            else:
+                response = client.messages.parse(**request)
         except Exception as error:  # network, auth, refusal, schema violation
             raise LlmError(f"{role}: {type(error).__name__}: {error}") from error
 

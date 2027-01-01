@@ -38,6 +38,7 @@ STRONG, MEDIUM, CHEAP = "strong", "medium", "cheap"
 
 ROLE_TIERS: dict[str, str] = {
     "plan": STRONG,       # document → tree of topics: the shape of everything after
+    "outline": STRONG,    # document → its contents, for learning on request (Р90)
     "split": STRONG,      # topic text → passages, one thought each
     "facts": STRONG,      # passage → atomic statements, core/detail
     "cards": STRONG,      # fact → 1–2 atomic cards

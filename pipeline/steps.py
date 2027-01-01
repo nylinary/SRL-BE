@@ -42,7 +42,7 @@ from gitbook.knowledge_store import (
     SourceRepository,
     TopicRepository,
 )
-from gitbook.models import Card, make_engine
+from gitbook.models import Card, Review, make_engine
 
 from . import prompts
 from .schemas import (
@@ -285,10 +285,16 @@ def _in_parent_order(plan: TopicPlan):
 
 
 def _reuse_or_judge(ctx: Context, planned, embedding, language: str,
-                    source_id: str) -> Topic:
-    """Reuse an existing topic, ask the judge about the grey band, or create a new one."""
+                    source_id: str, *, trust_title: bool = True) -> Topic:
+    """Reuse an existing topic, ask the judge about the grey band, or create a new one.
+
+    ``trust_title=False`` asks the judge about a namesake too: two books can both have a
+    "Basics", and the learner would be shown the other book's text (Р90)."""
     exact = ctx.topics.by_title(ctx.user_id, planned.title)
-    if exact is not None:
+    if exact is not None and (trust_title or ctx.llm.ask(
+            "judge", SameThing,
+            prompts.judge_same_topic(planned.title, planned.scope,
+                                     exact.title, exact.scope)).same):
         return exact
 
     if embedding is not None:
@@ -296,7 +302,9 @@ def _reuse_or_judge(ctx: Context, planned, embedding, language: str,
                                        limit=JUDGE_CANDIDATES,
                                        min_similarity=SIMILARITY_GREY)
         for candidate, score in near:
-            if score >= SIMILARITY_REUSE:
+            if exact is not None and candidate.id == exact.id:
+                continue    # asked about above
+            if score >= SIMILARITY_REUSE and trust_title:
                 return candidate
             verdict = ctx.llm.ask(
                 "judge", SameThing,
@@ -316,13 +324,17 @@ def _reuse_or_judge(ctx: Context, planned, embedding, language: str,
 # ------------------------------------------------------------------- step 4: split
 
 
-def split_topic(ctx: Context, topic: Topic, source) -> list[Passage]:
-    """Step 4 — the topic's text as passages. Skips a topic that already has them."""
+def split_topic(ctx: Context, topic: Topic, source,
+                text: str | None = None) -> list[Passage]:
+    """Step 4 — the topic's text as passages. Skips a topic that already has them.
+
+    ``text`` is the part of the material to read; the whole of it unless given."""
     existing = ctx.passages.list_for_topic(ctx.user_id, topic.id)
     if existing:
         return existing
     instruction = prompts.split(topic.title, topic.scope)
-    answer = ctx.llm.ask("split", PassageSplit, instruction, source=source.text)
+    material = text or source.text
+    answer = ctx.llm.ask("split", PassageSplit, instruction, source=material)
     if any(_dangling(d.text) for d in answer.passages):
         # A passage that stops on "There are three ways:" announces what it does not
         # hold — the reader sees a heading, one line and nothing after it. Asked once
@@ -330,14 +342,14 @@ def split_topic(ctx: Context, topic: Topic, source) -> list[Passage]:
         headings = [d.heading for d in answer.passages if _dangling(d.text)]
         answer = ctx.llm.ask("split", PassageSplit,
                              instruction + prompts.split_dangling(headings),
-                             source=source.text)
+                             source=material)
     rows = []
     for index, draft in enumerate(_join_dangling(answer.passages)):
-        text = draft.text.strip()
-        if not text:
+        body = draft.text.strip()
+        if not body:
             continue
         rows.append(ctx.passages.create(
-            ctx.user_id, topic_id=topic.id, text=text, source_id=source.id,
+            ctx.user_id, topic_id=topic.id, text=body, source_id=source.id,
             source_span={"heading": draft.heading}, position=float(index),
         ))
     return rows
@@ -711,7 +723,8 @@ def write_list_cards(ctx: Context, topic: Topic) -> list[Card]:
 # ----------------------------------------------------------- step 8b: dedupe (Р23)
 
 
-def dedupe_cards(ctx: Context, source, topics: list[Topic]) -> dict[str, int]:
+def dedupe_cards(ctx: Context, source, topics: list[Topic], *,
+                 keep_studied: bool = False) -> dict[str, int]:
     """Step 8b — archive cards that test what another card of the same material tests.
 
     The critic sees the cards of **one passage**, so a duplicate across passages or topics
@@ -727,6 +740,9 @@ def dedupe_cards(ctx: Context, source, topics: list[Topic]) -> dict[str, int]:
     its fact, that fact is merged into the kept card's fact (:func:`_merge_fact`), so the
     checklist point standing for it does not end up with no atom to probe (Р24) — and
     the point keeps its id and its grades (the open question of Р30).
+
+    ``keep_studied``: a card that has already been answered is never archived. On request
+    (Р90) the learner may start before this step runs.
     """
     cards = [c for topic in topics
              for c in ctx.cards.for_topic(ctx.user_id, topic.id, kind="atomic")
@@ -746,6 +762,13 @@ def dedupe_cards(ctx: Context, source, topics: list[Topic]) -> dict[str, int]:
     report = ctx.llm.ask("dedupe", DuplicateReport, prompts.dedupe(source.title),
                          source="\n".join(lines).strip())
 
+    studied: set[str] = set()
+    if keep_studied:
+        with Session(ctx.engine) as session:
+            studied = set(session.exec(select(Review.question_id).where(
+                Review.user_id == ctx.user_id,
+                Review.question_id.in_([c.id for c in cards]))).all())
+
     counts = {"groups": 0, "archived": 0, "merged_facts": 0}
     dropped: set[int] = set()
     for group in report.groups:
@@ -759,6 +782,8 @@ def dedupe_cards(ctx: Context, source, topics: list[Topic]) -> dict[str, int]:
             if i == group.keep_index:
                 continue
             drop = cards[i]
+            if drop.id in studied:
+                continue
             ctx.cards.archive(ctx.user_id, drop.id)
             dropped.add(i)
             counts["archived"] += 1
@@ -952,6 +977,63 @@ def _numbered(items: list[str]) -> str:
 # ------------------------------------------------------------------------- the run
 
 
+def write_topic_cards(run: Run, topic: Topic, passages: list[Passage]) -> None:
+    """Steps 5–8 and 7b for one topic whose text is ready."""
+    ctx = run.ctx
+    waiting_on_a_passage = False
+    cards_pending = False    # step 7b must not mistake a fact awaiting its card
+    for passage in passages:
+        facts = run.step("facts", {"passage_id": passage.id},
+                         lambda t=topic, p=passage: extract_facts(ctx, t, p))
+        if facts is None:
+            waiting_on_a_passage = True
+            continue
+        cards = run.step("cards", {"passage_id": passage.id},
+                         lambda t=topic, p=passage, f=facts:
+                             write_cards(ctx, t, p, f))
+        if cards is None:
+            cards_pending = True
+            continue
+        # The critic edits cards instead of creating rows, so the log is what says
+        # it already ran for this passage (JobRepository.has_done explains why).
+        if not cards:
+            run.skip("critic")
+        elif ctx.jobs.has_done(ctx.user_id, "critic", "passage_id", passage.id):
+            run.skip("critic")
+        else:
+            run.step("critic", {"passage_id": passage.id},
+                     lambda t=topic, p=passage, c=cards: criticise(ctx, t, p, c))
+
+    # Only once the topic has core facts: otherwise the step would do nothing and
+    # still be logged as done, which makes the run log lie about what happened.
+    #
+    # And only once **every** passage of the topic has its facts. The checklist is
+    # built from the topic's core facts in one shot, and ``write_synthesis`` returns
+    # early for good once the card exists — so a card written while a passage was
+    # still waiting for an answer would be missing those points permanently, with
+    # nothing to say so. That is invisible on a real API, where a pass resolves
+    # everything at once, and certain under the handoff provider.
+    has_core = any(f.importance == "core"
+                   for f in ctx.facts.list_for_topic(ctx.user_id, topic.id))
+    if has_core and not waiting_on_a_passage:
+        run.step("synthesis", {"topic_id": topic.id},
+                 lambda t=topic: write_synthesis(ctx, t))
+    else:
+        run.skip("synthesis")
+
+    # Step 7b sees the topic's uncarded detail facts together, so — like the
+    # synthesis — it waits for every passage, and runs once: declining to make a
+    # list leaves no row, so the log is its guard.
+    # It also waits for every passage's cards: a fact whose card is still being
+    # written would look "uncarded" and be folded into a list by mistake.
+    if waiting_on_a_passage or cards_pending \
+            or ctx.jobs.has_done(ctx.user_id, "lists", "topic_id", topic.id):
+        run.skip("lists")
+    else:
+        run.step("lists", {"topic_id": topic.id},
+                 lambda t=topic: write_list_cards(ctx, t))
+
+
 def run_source(ctx: Context, source) -> Run:
     """Steps 2–9 over one source, as far as the answers available allow.
 
@@ -976,59 +1058,7 @@ def run_source(ctx: Context, source) -> Run:
                             lambda t=topic: split_topic(ctx, t, source))
         if passages is None:
             continue
-
-        waiting_on_a_passage = False
-        cards_pending = False    # step 7b must not mistake a fact awaiting its card
-        for passage in passages:
-            facts = run.step("facts", {"passage_id": passage.id},
-                             lambda t=topic, p=passage: extract_facts(ctx, t, p))
-            if facts is None:
-                waiting_on_a_passage = True
-                continue
-            cards = run.step("cards", {"passage_id": passage.id},
-                             lambda t=topic, p=passage, f=facts:
-                                 write_cards(ctx, t, p, f))
-            if cards is None:
-                cards_pending = True
-                continue
-            # The critic edits cards instead of creating rows, so the log is what says
-            # it already ran for this passage (JobRepository.has_done explains why).
-            if not cards:
-                run.skip("critic")
-            elif ctx.jobs.has_done(ctx.user_id, "critic", "passage_id", passage.id):
-                run.skip("critic")
-            else:
-                run.step("critic", {"passage_id": passage.id},
-                         lambda t=topic, p=passage, c=cards: criticise(ctx, t, p, c))
-
-        # Only once the topic has core facts: otherwise the step would do nothing and
-        # still be logged as done, which makes the run log lie about what happened.
-        #
-        # And only once **every** passage of the topic has its facts. The checklist is
-        # built from the topic's core facts in one shot, and ``write_synthesis`` returns
-        # early for good once the card exists — so a card written while a passage was
-        # still waiting for an answer would be missing those points permanently, with
-        # nothing to say so. That is invisible on a real API, where a pass resolves
-        # everything at once, and certain under the handoff provider.
-        has_core = any(f.importance == "core"
-                       for f in ctx.facts.list_for_topic(ctx.user_id, topic.id))
-        if has_core and not waiting_on_a_passage:
-            run.step("synthesis", {"topic_id": topic.id},
-                     lambda t=topic: write_synthesis(ctx, t))
-        else:
-            run.skip("synthesis")
-
-        # Step 7b sees the topic's uncarded detail facts together, so — like the
-        # synthesis — it waits for every passage, and runs once: declining to make a
-        # list leaves no row, so the log is its guard.
-        # It also waits for every passage's cards: a fact whose card is still being
-        # written would look "uncarded" and be folded into a list by mistake.
-        if waiting_on_a_passage or cards_pending \
-                or ctx.jobs.has_done(ctx.user_id, "lists", "topic_id", topic.id):
-            run.skip("lists")
-        else:
-            run.step("lists", {"topic_id": topic.id},
-                     lambda t=topic: write_list_cards(ctx, t))
+        write_topic_cards(run, topic, passages)
 
     # Step 8b compares every card of the material, so it runs once, and only when the
     # whole material is done: a card still waiting to be written could be the very

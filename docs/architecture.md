@@ -56,7 +56,7 @@ backend/
 │   ├── render.py          # GitBook markdown → HTML (used only by /asset-era content)
 │   └── source.py          # GitLab asset proxy (backs /asset)
 └── tests/                 # test_ai, test_auth, test_content, test_knowledge,
-                        # test_parser, test_pipeline, test_reading, test_store,
+                        # test_on_demand, test_parser, test_pipeline, test_reading, test_store,
                         # test_study, test_synthesis, test_graph, test_activity
 ```
 
