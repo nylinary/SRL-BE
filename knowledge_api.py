@@ -212,7 +212,7 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
             return session.exec(select(Passage.id).where(
                 Passage.user_id == source.user_id, Passage.source_id == source.id).limit(1)).first() is not None
 
-    def source_out(source, *, with_text: bool = False) -> dict:
+    def source_out(source, *, with_text: bool = False, chars: int | None = None) -> dict:
         on_demand = bool((source.meta or {}).get("on_demand"))
         # On request the material's own run is its plan; the topics' runs are their own.
         latest = jobs.runs(source.user_id, source_id=source.id, limit=1, items=not on_demand)
@@ -220,7 +220,7 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
             "id": source.id,
             "kind": source.kind,
             "title": source.title,
-            "chars": len(source.text or ""),
+            "chars": len(source.text or "") if chars is None else chars,
             "created_at": source.created_at,
             "run": run_out(latest[0]) if latest else None,
             # Topics can come without any run (seeded dev data): the client shows "done" then.
@@ -270,7 +270,14 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
         for job in jobs.runs(source.user_id, source_id=source.id, limit=None):
             runs.setdefault((job.payload or {}).get("item"), job)     # newest first
         ids = list(built.values())
+        rows = plan.get("topics") or []
+        # A heading becomes the topic of the same title, if there is one (``ensure_topic``).
+        headings = {k: rows[int(k)]["title"].strip().lower()
+                    for k in {r.get("parent_key") for r in rows} if k and k not in built}
         with Session(engine) as session:
+            namesakes = dict(session.exec(select(func.lower(Topic.title), Topic.id).where(
+                Topic.user_id == source.user_id,
+                func.lower(Topic.title).in_(list(headings.values())))).all()) if headings else {}
             alive = set(session.exec(select(Topic.id).where(
                 Topic.user_id == source.user_id, Topic.id.in_(ids))).all())
             parts: dict[str, set[str]] = {}
@@ -288,7 +295,7 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
                 Job.user_id == source.user_id, Job.kind == "critic", Job.status == "done",
                 Job.payload["passage_id"].astext.in_(waited))).all()) if waited else set()
         out = []
-        for n, row in enumerate(plan.get("topics") or []):
+        for n, row in enumerate(rows):
             key = str(n)
             topic_id = built.get(key) if built.get(key) in alive else None
             job = runs.get(key)
@@ -297,6 +304,7 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
                 "key": key, "parent": row.get("parent_key"),
                 "title": row["title"], "description": row["description"],
                 "topic_id": topic_id,
+                "joins": namesakes.get(headings.get(key)),    # the topic it will become
                 "passages": len(mine),
                 "cards": int(cards.get(topic_id, 0)),
                 "passages_ready": len(mine & ready),    # only while its cards are being made
@@ -362,7 +370,12 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
 
     @router.get("/api/sources")
     def list_sources(user: User = Depends(get_current_user)):
-        return {"sources": [source_out(s) for s in sources.list(user.id)]}
+        """A material learnt on request comes with its plan: the Topics tab shows what is not
+        made yet too (Р98)."""
+        return {"sources": [{
+            **source_out(s, chars=chars),
+            **({"items": plan_items(s)} if (s.meta or {}).get("on_demand") else {}),
+        } for s, chars in sources.listing(user.id)]}
 
     @router.post("/api/sources", status_code=201)
     def create_source(body: SourceIn, user: User = Depends(get_current_user)):

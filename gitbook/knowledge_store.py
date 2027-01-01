@@ -22,6 +22,7 @@ import uuid
 
 from sqlalchemy import func, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.orm import defer
 from sqlmodel import Session, select
 
 from .knowledge import (
@@ -78,6 +79,14 @@ class SourceRepository:
                 select(Source).where(Source.user_id == user_id)
                 .order_by(Source.created_at.desc())
             ).all())
+
+    def listing(self, user_id: str) -> list[tuple[Source, int]]:
+        """As :meth:`list`, with each text's length instead of the text: the app asks for the
+        list after every grade, and a text can be a whole book."""
+        with Session(self.engine) as session:
+            return [(source, int(chars)) for source, chars in session.exec(
+                select(Source, func.length(Source.text)).where(Source.user_id == user_id)
+                .options(defer(Source.text)).order_by(Source.created_at.desc())).all()]
 
     def merge_meta(self, user_id: str, source_id: str, extra: dict) -> Source | None:
         """Merge keys into ``meta``. Used to park a step's answer on its source.

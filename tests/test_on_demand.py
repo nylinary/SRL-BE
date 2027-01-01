@@ -191,6 +191,21 @@ check("one question to the AI", llm.calls == ["outline"], str(llm.calls))
 check("the plan is there, the text is left out", len(got["items"]) == 4 and "text" not in got)
 check("…and said to be done", got["run"]["status"] == "done" and got["on_demand"])
 check("no topic was created", set(catalogue()) == {"Введение"})
+
+
+def listed(sid):
+    return next(x for x in http.get("/api/sources").json()["sources"] if x["id"] == sid)
+
+
+check("the list of materials brings the plan for the Topics tab, without the text (Р98)",
+      [x["topic_id"] for x in listed(book)["items"]] == [None] * 4
+      and "text" not in listed(book) and listed(book)["chars"] == len(TEXT), str(listed(book)))
+namesake = topics.create(USER, title="итераторы", scope="", language="ru")
+check("a heading says which topic it will become; a topic to learn does not",
+      [x["joins"] for x in listed(book)["items"]] == [namesake.id, None, None, None],
+      str([x["joins"] for x in listed(book)["items"]]))
+with engine.begin() as conn:
+    conn.exec_driver_sql("DELETE FROM topics WHERE id = %s", (namesake.id,))
 check("blocks are numbered for the AI", "[[3]]" in llm.sources["outline"][0])
 check("asking again costs nothing",
       ask(book, "plan").status_code == 202 and worker.run_once().status == "done"
