@@ -56,9 +56,9 @@ class SourceRepository:
         self.engine = engine
 
     def create(self, user_id: str, *, kind: str = "text", title: str = "",
-               text: str = "", meta: dict | None = None) -> Source:
+               text: str = "", meta: dict | None = None, id: str | None = None) -> Source:
         row = Source(
-            id=_new_id(), user_id=user_id, kind=kind, title=title.strip(),
+            id=id or _new_id(), user_id=user_id, kind=kind, title=title.strip(),
             text=text, meta=dict(meta or {}), created_at=time.time(),
         )
         with Session(self.engine) as session:

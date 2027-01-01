@@ -144,6 +144,43 @@ def test_pdf_tells_its_pages():
     assert seen == [(0, 3, False), (1, 3, False), (2, 3, False)], seen
 
 
+def test_pdf_words_cut_at_the_line_end():
+    join = extract._join_hyphens
+    assert join(["помо\ufffeщью, когда\ufffeто, мес\ufffeто"]) == ["помощью, когда-то, место"]
+    assert join(["well\ufffeknown", "a well-known fact"])[0] == "well-known"
+    assert join(["Python\ufffe3"]) == ["Python-3"]
+
+
+def test_scans_are_read_side_by_side_and_misses_counted():
+    from PIL import Image, ImageDraw
+
+    def sheet(mark: bool):
+        image = Image.new("RGB", (300, 400), "white")
+        if mark:
+            ImageDraw.Draw(image).rectangle((50, 50, 200, 200), fill="black")
+        return image
+
+    buf = io.BytesIO()
+    sheets = [sheet(n != 1) for n in range(extract.MAX_OCR_PAGES + 4)]      # page 2 is empty
+    sheets[0].save(buf, format="PDF", save_all=True, append_images=sheets[1:])
+    calls, seen = [], []
+
+    def fake(image):
+        calls.append(1)
+        if len(calls) == 3:
+            raise ExtractError("Text recognition failed.")
+        return "words on a scanned page"
+
+    real, extract._recognize = extract._recognize, fake
+    try:
+        r = extract_file("scan.pdf", buf.getvalue(), on_page=lambda *step: seen.append(step))
+    finally:
+        extract._recognize = real
+    assert len(calls) == extract.MAX_OCR_PAGES and r.ocr, len(calls)
+    assert r.skipped == 4, r.skipped            # three over the limit and the one that failed
+    assert seen[-1] == (29, 30, True), seen[-1]
+
+
 def test_jobs_outlive_the_request():
     from extract_jobs import ExtractJobs
 
@@ -152,16 +189,26 @@ def test_jobs_outlive_the_request():
     assert jobs.start("me", "a", "book.pdf", b"other", "") is job, "the same id is the same file"
     job.future.result(20)
     out = jobs.get("me", "a").out()
-    assert out["status"] == "done" and out["result"]["title"] == "book" and out["pages"] == 2, out
+    assert out["status"] == "done" and "page 2" in job.result.text and out["pages"] == 2, out
     assert jobs.get("someone", "a") is None
     bad = jobs.start("me", "b", "x.bin", b"\x00\x01", "")
     bad.future.result(20)
     assert bad.out()["status"] == "failed" and bad.error.startswith("Unsupported"), bad.out()
     jobs.cancel("me", "a")
     assert jobs.get("me", "a") is None
-    for n in range(5):
-        jobs.start("me", str(n), "t.txt", b"text", "text/plain")
-    assert jobs.get("me", "1") is None and jobs.get("me", "4") is not None
+    from extract_jobs import MAX_PER_USER
+    for n in range(MAX_PER_USER + 2):
+        jobs.start("me", str(n), "t.txt", b"text", "text/plain").future.result(20)
+    assert jobs.get("me", "1") is None and jobs.get("me", str(MAX_PER_USER + 1)) is not None
+
+
+def test_title_of_a_file():
+    of = extract.title_of
+    assert of("Терапия самооценки (Мелани Фен. (z-library.sk_ 1lib.sk_ z-lib.sk).pdf") == "Терапия самооценки"
+    assert of("Clean Code (Robert C. Martin) (z-lib.org).pdf") == "Clean Code (Robert C. Martin)"
+    assert of("Мой_конспект_по_БД.pdf") == "Мой конспект по БД"
+    assert of("Веб на Python (Node.js, ASP.NET).pdf") == "Веб на Python (Node.js, ASP.NET)"
+    assert of("") == "Untitled"
 
 
 OCR_TESTS = {"test_image_ocr", "test_heic_ocr", "test_scanned_pdf_goes_to_ocr"}

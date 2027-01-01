@@ -71,7 +71,9 @@ scoped to the caller: another owner's id answers `404`.
 | POST | `/api/sources` | 🔐 | `{title?, text}` → `201` source. `400` empty · `413` over 800 000 characters |
 | POST | `/api/extract` | 🔐 | Multipart `file` (PDF, TXT/MD, DOCX, PNG/JPEG/WEBP/HEIC… image) → `{title, text, kind, ocr, chars}`. Stores nothing: the client creates the source from the text. `400` unreadable/unsupported · `413` over 20 MB. See [extraction.md](extraction.md) |
 | POST | `/api/extract/jobs/{id}` | 🔐 | The mobile app's way: same `file`, under a UUID the client makes. `202` as soon as the file is in; it is read apart from the request. The same id again is the same file. `413` over 20 MB |
-| GET | `/api/extract/jobs/{id}` | 🔐 | `{status: 'reading'\|'done'\|'failed', page, pages, ocr, result, error}`; `result` has the shape of `/api/extract`. `404`: no such file (never arrived, over 15 minutes old, or the server restarted) → send it again |
+| POST | `/api/extract/jobs/{id}/link` | 🔐 | The same for a Google Docs `{url}`. `202` |
+| POST | `/api/sources/from-files` | 🔐 | `{id, files: [job ids], name, title?, text?}` → one material out of files already read, its plan queued. `id` is a UUID made by the client: repeating the request gives the same material (`200`), never a second plan. `404`: a file is not here any more, send it again. `503` without an AI provider |
+| GET | `/api/extract/jobs/{id}` | 🔐 | `{status: 'reading'\|'done'\|'failed', page, pages, ocr, error}`; the text stays on the server. `404`: no such file (never arrived, over 15 minutes old, or the server restarted) → send it again |
 | DELETE | `/api/extract/jobs/{id}` | 🔐 | Stop reading and forget the file. `204` |
 | POST | `/api/extract/url` | 🔐 | `{url}` of a Google Docs document shared to anyone with the link → same shape, `kind='gdoc'`. `400` with a sharing hint otherwise |
 | POST | `/api/client-errors` | 🔐 | `{where, reason, app?}`: a failure the server can't see by itself → one line of the `srl.client` log, `204`. Stored nowhere ([logic.md](logic.md), section 13) |

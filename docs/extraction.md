@@ -7,7 +7,7 @@ as for pasted text. So the pipeline never sees a file, and nothing about a file 
 
 | Input | How it is read |
 |---|---|
-| PDF | Text layer via `pypdf`. A page with no text (a scan) is rendered by `pypdfium2` at 200 dpi and read by OCR, at most 30 pages per file. Password-protected PDFs are refused. |
+| PDF | Text layer via `pypdfium2` (pdfium); words cut at a line end are joined. A page with no text but with something drawn on it (a scan) is rendered at 200 dpi and read by OCR, side by side (8 at once with Claude), at most 30 pages per file; the rest are counted in `skipped`. Password-protected PDFs are refused. |
 | TXT, MD (and any NUL-free text) | Decoded as UTF-16 (with BOM), UTF-8, cp1251, latin-1 — the same rules as reading uploads. |
 | DOCX | `word/document.xml` read directly (no library): paragraphs, line breaks, tables (`a | b`), headings → `#`, list items → `- `. Old binary `.doc` is refused with a hint. |
 | Images: PNG, JPEG, WEBP, HEIC/HEIF, GIF, BMP, TIFF | Pillow (+ `pillow-heif` for iPhone photos), EXIF rotation applied, scaled to ≤ 2600 px, then OCR. |
@@ -36,13 +36,14 @@ language (~650 MB) — not needed for the tests.
 ## API
 
 `POST /api/extract` (multipart, field `file`) and `POST /api/extract/url` (`{url}`), both
-🔐, return `{title, text, kind, ocr, chars}` with `kind` one of `pdf`, `text`, `docx`,
+🔐, return `{title, text, kind, ocr, skipped, chars}` with `kind` one of `pdf`, `text`, `docx`,
 `image`, `gdoc`; `ocr` is true when some text came from OCR (the client then asks the
 user to check it). Errors are `400` with a readable `detail`, `413` over 20 MB.
 
 The mobile app uses `/api/extract/jobs/{id}` instead (`extract_jobs.py`): the file is handed
-over under a client-made UUID, read in a pool of two threads, and the result is polled, so a
-lost connection loses nothing. Jobs live in memory for 15 minutes, three per user.
+over under a client-made UUID, read in a pool of two threads, and its progress is polled, so a
+lost connection loses nothing. Then `/api/sources/from-files` makes the material on the server; the
+text never goes to the phone. Jobs live in memory for 15 minutes.
 
 Tests: `uv run python tests/test_extract.py` (no DB, no network; the OCR checks SKIP
 without `tesseract`).

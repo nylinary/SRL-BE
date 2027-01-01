@@ -256,18 +256,6 @@ check("a failure on the phone is one line of the log", sent.status_code == 204
       and any("upload [android]: Could not retrieve file" in x for x in lines), str(lines))
 check("a refused file is logged without its name",
       any("Unsupported file type" in x and "a.bin" not in x for x in lines), f"{refused.status_code} {refused.text} {lines}")
-print("a file handed over")
-upload = "/api/extract/jobs/6c1b8f0e-7d1f-4c0e-9f57-2f5d3a1b0c11"
-check("an id never sent is unknown", http.get(upload).status_code == 404)
-given = http.post(upload, files={"file": ("Конспект.txt", "Текст".encode(), "text/plain")})
-check("the file is taken", given.status_code == 202, given.text)
-for _ in range(50):
-    got = http.get(upload).json()
-    if got["status"] != "reading":
-        break
-    time.sleep(0.1)
-check("…and its text is fetched apart", got["status"] == "done" and got["result"]["text"] == "Текст", str(got))
-check("…until cancelled", http.delete(upload).status_code == 204 and http.get(upload).status_code == 404)
 check("…while the material's own run stays done",
       http.get(f"/api/sources/{book}").json()["run"]["status"] == "done")
 llm.fail = set()
@@ -301,6 +289,33 @@ check("a book is accepted", bool(big))
 check("…but not made whole", http.post(f"/api/sources/{big}/runs").status_code == 413)
 
 print()
+print("a file handed over")
+upload = "/api/extract/jobs/6c1b8f0e-7d1f-4c0e-9f57-2f5d3a1b0c11"
+check("an id never sent is unknown", http.get(upload).status_code == 404)
+given = http.post(upload, files={"file": ("Конспект.txt", "Текст".encode(), "text/plain")})
+check("the file is taken", given.status_code == 202, given.text)
+for _ in range(50):
+    got = http.get(upload).json()
+    if got["status"] != "reading":
+        break
+    time.sleep(0.1)
+check("…and read apart, the text stays here", got["status"] == "done" and "Текст" not in str(got), str(got))
+mine = {"id": "0b9ef0a2-5b0e-4a39-8d0c-3a1f6f0f7a11", "files": [upload.rsplit("/", 1)[-1]],
+        "name": "Конспект (z-lib.org).txt", "text": "Своё"}
+made = http.post("/api/sources/from-files", json=mine)
+check("a material is made of it, split at once", made.status_code == 201
+      and made.json()["title"] == "Конспект" and made.json()["on_demand"]
+      and made.json()["run"]["status"] == "pending", made.text)
+check("…with what was pasted before it", http.get(f"/api/sources/{made.json()['id']}").json()["text"] == "Своё\n\nТекст")
+twice = http.post("/api/sources/from-files", json=mine)
+check("…once, however often it is asked", twice.status_code == 200 and twice.json()["id"] == made.json()["id"]
+      and twice.json()["run"]["id"] == made.json()["run"]["id"])
+check("the file is let go", http.get(upload).status_code == 404)
+check("a material of files not here is refused", http.post("/api/sources/from-files", json={
+    **mine, "id": "0b9ef0a2-5b0e-4a39-8d0c-3a1f6f0f7a12"}).status_code == 404)
+http.post(upload, files={"file": ("a.txt", b"text", "text/plain")})
+check("a file can be cancelled", http.delete(upload).status_code == 204 and http.get(upload).status_code == 404)
+
 if failures:
     print(f"{len(failures)} check(s) failed")
     sys.exit(1)

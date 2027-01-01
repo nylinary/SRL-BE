@@ -83,6 +83,14 @@ class SourceIn(BaseModel):
     text: str
 
 
+class FromFilesIn(BaseModel):
+    id: UUID                     # the material's own id, made by the app
+    files: list[UUID] = Field(min_length=1, max_length=30)
+    name: str = Field(default="", max_length=1000)     # the first file's
+    title: str = Field(default="", max_length=1000)    # typed by the person
+    text: str = ""               # pasted before the file was picked
+
+
 class ClientErrorIn(BaseModel):
     where: str = Field(max_length=40)
     reason: str = Field(max_length=500)
@@ -217,6 +225,8 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
             "run": run_out(latest[0]) if latest else None,
             # Topics can come without any run (seeded dev data): the client shows "done" then.
             "on_demand": on_demand,
+            # Pages with no text layer that were not recognized either (Р95).
+            "skipped": (source.meta or {}).get("skipped", 0),
             "has_topics": bool(latest and latest[0].status == "done") or _has_passages(source),
         }
         if with_text:
@@ -339,7 +349,8 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
 
     # ------------------------------------------------------- sources and runs
 
-    def ingest(user: User, *, kind: str, title: str, text: str, meta: dict | None = None):
+    def ingest(user: User, *, kind: str, title: str, text: str, meta: dict | None = None,
+               id: str | None = None):
         if not text.strip():
             raise HTTPException(status_code=400, detail="The material is empty.")
         if len(text) > MAX_SOURCE_CHARS:
@@ -347,7 +358,7 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
                 status_code=413,
                 detail=f"Too long: at most {MAX_SOURCE_CHARS} characters per source.")
         return sources.create(user.id, kind=kind, title=title.strip() or "Untitled",
-                              text=text, meta=meta or {})
+                              text=text, meta=meta or {}, id=id)
 
     @router.get("/api/sources")
     def list_sources(user: User = Depends(get_current_user)):
@@ -384,7 +395,8 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
     async def start_extract(job_id: UUID, file: UploadFile = File(...),
                             user: User = Depends(get_current_user)):
         """Hand a file over to be read apart from this request (Р93); the id is the app's own.
-        The result is asked for with ``GET``. Sending the same id again changes nothing."""
+        How it goes is asked with ``GET``, and ``/api/sources/from-files`` makes a material of
+        what was read. Sending the same id again changes nothing."""
         from extract import MAX_UPLOAD_BYTES
 
         data = await file.read(MAX_UPLOAD_BYTES + 1)
@@ -392,6 +404,51 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
             raise HTTPException(status_code=413, detail="File too large (max 20 MB).")
         return files.start(user.id, str(job_id), file.filename or "", data,
                            file.content_type or "").out()
+
+    @router.post("/api/extract/jobs/{job_id}/link", status_code=202)
+    def start_extract_link(job_id: UUID, body: ExtractUrlIn,
+                           user: User = Depends(get_current_user)):
+        """The same for a Google Docs link."""
+        return files.start_link(user.id, str(job_id), body.url).out()
+
+    @router.post("/api/sources/from-files", status_code=201)
+    def source_from_files(body: FromFilesIn, user: User = Depends(get_current_user)):
+        """A material out of files already read here, and its split into topics started at once:
+        the text never goes to the phone (Р95). The app makes the id, so a request repeated
+        after a lost answer finds the same material: one material, one plan. 404: some of the
+        files are not here any more, send them again."""
+        from sqlalchemy.exc import IntegrityError
+
+        from extract import title_of
+
+        source = sources.get(user.id, body.id.hex)
+        created = source is None
+        if source is None:
+            read = [files.get(user.id, str(f)) for f in body.files]
+            if not all(job and job.result for job in read):
+                raise HTTPException(status_code=404, detail="Not found")
+            if not settings.ai_configured:
+                log.error("a material was refused: the AI provider is not configured")
+                raise HTTPException(status_code=503, detail="Making cards is unavailable.")
+            results = [job.result for job in read]
+            skipped = sum(r.skipped for r in results)
+            title = body.title.strip() or (
+                results[0].title if results[0].kind == "gdoc" else title_of(body.name))
+            try:
+                source = ingest(
+                    user, id=body.id.hex, kind=results[0].kind, title=title,
+                    text="\n\n".join(t for t in (body.text.strip(), *(r.text for r in results)) if t),
+                    meta={"on_demand": True, **({"skipped": skipped} if skipped else {})})
+            except IntegrityError:              # the same request, twice at once
+                source, created = sources.get(user.id, body.id.hex), False
+                if source is None:
+                    raise HTTPException(status_code=409, detail="Conflict") from None
+        if not jobs.runs(user.id, source_id=source.id, limit=1):
+            jobs.enqueue_run(user.id, source.id, stage="plan")
+        for f in body.files:
+            files.cancel(user.id, str(f))
+        out = source_out(source)
+        return out if created else JSONResponse(status_code=200, content=out)
 
     @router.get("/api/extract/jobs/{job_id}")
     def get_extract(job_id: UUID, user: User = Depends(get_current_user)):
