@@ -33,6 +33,7 @@ import re
 import time
 from datetime import datetime, timezone
 from typing import Literal
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import JSONResponse, Response
@@ -42,6 +43,7 @@ from sqlmodel import Session, select
 
 from auth.deps import get_current_user
 from content import doc_to_text, markdown_to_doc, render_doc
+from extract_jobs import ExtractJobs
 from gitbook.activity import PERIODS, activity
 from gitbook.graph import LEARNABLE, GraphService, descendants_map, setting
 from gitbook.knowledge import (
@@ -375,6 +377,32 @@ def build_router(*, settings, store, cards, reading) -> APIRouter:
             log_refused(f"a file of {len(data)} bytes, {(file.content_type or '')[:80]!r}", error)
             raise HTTPException(status_code=status, detail=str(error)) from error
         return result.out()
+
+    files = ExtractJobs()
+
+    @router.post("/api/extract/jobs/{job_id}", status_code=202)
+    async def start_extract(job_id: UUID, file: UploadFile = File(...),
+                            user: User = Depends(get_current_user)):
+        """Hand a file over to be read apart from this request (Р93); the id is the app's own.
+        The result is asked for with ``GET``. Sending the same id again changes nothing."""
+        from extract import MAX_UPLOAD_BYTES
+
+        data = await file.read(MAX_UPLOAD_BYTES + 1)
+        if len(data) > MAX_UPLOAD_BYTES:
+            raise HTTPException(status_code=413, detail="File too large (max 20 MB).")
+        return files.start(user.id, str(job_id), file.filename or "", data,
+                           file.content_type or "").out()
+
+    @router.get("/api/extract/jobs/{job_id}")
+    def get_extract(job_id: UUID, user: User = Depends(get_current_user)):
+        job = files.get(user.id, str(job_id))
+        if job is None:
+            raise HTTPException(status_code=404, detail="Not found")
+        return job.out()
+
+    @router.delete("/api/extract/jobs/{job_id}", status_code=204)
+    def cancel_extract(job_id: UUID, user: User = Depends(get_current_user)):
+        files.cancel(user.id, str(job_id))
 
     @router.post("/api/client-errors", status_code=204)
     def client_error(body: ClientErrorIn, user: User = Depends(get_current_user)):

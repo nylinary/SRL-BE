@@ -17,6 +17,7 @@ import getpass
 import logging
 import os
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -255,6 +256,18 @@ check("a failure on the phone is one line of the log", sent.status_code == 204
       and any("upload [android]: Could not retrieve file" in x for x in lines), str(lines))
 check("a refused file is logged without its name",
       any("Unsupported file type" in x and "a.bin" not in x for x in lines), f"{refused.status_code} {refused.text} {lines}")
+print("a file handed over")
+upload = "/api/extract/jobs/6c1b8f0e-7d1f-4c0e-9f57-2f5d3a1b0c11"
+check("an id never sent is unknown", http.get(upload).status_code == 404)
+given = http.post(upload, files={"file": ("Конспект.txt", "Текст".encode(), "text/plain")})
+check("the file is taken", given.status_code == 202, given.text)
+for _ in range(50):
+    got = http.get(upload).json()
+    if got["status"] != "reading":
+        break
+    time.sleep(0.1)
+check("…and its text is fetched apart", got["status"] == "done" and got["result"]["text"] == "Текст", str(got))
+check("…until cancelled", http.delete(upload).status_code == 204 and http.get(upload).status_code == 404)
 check("…while the material's own run stays done",
       http.get(f"/api/sources/{book}").json()["run"]["status"] == "done")
 llm.fail = set()

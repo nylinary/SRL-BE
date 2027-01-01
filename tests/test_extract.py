@@ -116,6 +116,54 @@ def test_provider_choice():
                 os.environ[k] = v
 
 
+def _pdf(pages: int) -> bytes:
+    """A PDF with a line of text on every page."""
+    objects = [b"<</Type/Catalog/Pages 2 0 R>>", b"", b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>"]
+    kids = []
+    for n in range(pages):
+        text = f"BT /F1 12 Tf 20 100 Td (This is the text of page {n + 1}) Tj ET".encode()
+        objects.append(b"<</Length %d>>stream\n%s\nendstream" % (len(text), text))
+        objects.append(b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 200]/Contents %d 0 R"
+                       b"/Resources<</Font<</F1 3 0 R>>>>>>" % len(objects))
+        kids.append(b"%d 0 R" % len(objects))
+    objects[1] = b"<</Type/Pages/Count %d/Kids[%s]>>" % (pages, b" ".join(kids))
+    out, at = b"%PDF-1.4\n", []
+    for n, body in enumerate(objects, 1):
+        at.append(len(out))
+        out += b"%d 0 obj%s\nendobj\n" % (n, body)
+    start = len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1)
+    out += b"".join(b"%010d 00000 n \n" % a for a in at)
+    return out + b"trailer<</Size %d/Root 1 0 R>>\nstartxref\n%d\n%%%%EOF" % (len(objects) + 1, start)
+
+
+def test_pdf_tells_its_pages():
+    seen = []
+    r = extract_file("book.pdf", _pdf(3), on_page=lambda *step: seen.append(step))
+    assert "page 1" in r.text and "page 3" in r.text and not r.ocr, r.text
+    assert seen == [(0, 3, False), (1, 3, False), (2, 3, False)], seen
+
+
+def test_jobs_outlive_the_request():
+    from extract_jobs import ExtractJobs
+
+    jobs = ExtractJobs()
+    job = jobs.start("me", "a", "book.pdf", _pdf(2), "application/pdf")
+    assert jobs.start("me", "a", "book.pdf", b"other", "") is job, "the same id is the same file"
+    job.future.result(20)
+    out = jobs.get("me", "a").out()
+    assert out["status"] == "done" and out["result"]["title"] == "book" and out["pages"] == 2, out
+    assert jobs.get("someone", "a") is None
+    bad = jobs.start("me", "b", "x.bin", b"\x00\x01", "")
+    bad.future.result(20)
+    assert bad.out()["status"] == "failed" and bad.error.startswith("Unsupported"), bad.out()
+    jobs.cancel("me", "a")
+    assert jobs.get("me", "a") is None
+    for n in range(5):
+        jobs.start("me", str(n), "t.txt", b"text", "text/plain")
+    assert jobs.get("me", "1") is None and jobs.get("me", "4") is not None
+
+
 OCR_TESTS = {"test_image_ocr", "test_heic_ocr", "test_scanned_pdf_goes_to_ocr"}
 
 if __name__ == "__main__":

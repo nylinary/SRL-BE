@@ -60,7 +60,10 @@ class Extracted:
 
 # ------------------------------------------------------------------- files
 
-def extract_file(filename: str, data: bytes, content_type: str = "") -> Extracted:
+def extract_file(filename: str, data: bytes, content_type: str = "", *,
+                 on_page=None) -> Extracted:
+    """``on_page(done, total, ocr)`` is called before every page of a PDF, first for its text
+    layer, then again for the pages read by OCR; what it raises stops the reading."""
     name = (filename or "").strip().rsplit("/", 1)[-1]
     lower = name.lower()
     title = re.sub(r"\.[A-Za-z0-9]{1,8}$", "", name) or "Untitled"
@@ -71,7 +74,7 @@ def extract_file(filename: str, data: bytes, content_type: str = "") -> Extracte
         raise ExtractError("File too large (max 20 MB).")
 
     if lower.endswith(".pdf") or data[:5] == b"%PDF-":
-        text, ocr = _pdf(data)
+        text, ocr = _pdf(data, on_page)
         return Extracted(title, text, "pdf", ocr)
     if lower.endswith(".docx") or (data[:2] == b"PK" and b"word/" in data[:4000]):
         return Extracted(title, _docx(data), "docx")
@@ -107,8 +110,9 @@ def _tidy(text: str) -> str:
 
 # --------------------------------------------------------------------- pdf
 
-def _pdf(data: bytes) -> tuple[str, bool]:
+def _pdf(data: bytes, on_page=None) -> tuple[str, bool]:
     """Text layer page by page; pages without text go to OCR."""
+    step = on_page or (lambda done, total, ocr: None)
     try:
         from pypdf import PdfReader
 
@@ -118,17 +122,25 @@ def _pdf(data: bytes) -> tuple[str, bool]:
                 reader.decrypt("")
             except Exception as error:
                 raise ExtractError("The PDF is password-protected.") from error
-        pages = [(p.extract_text() or "").strip() for p in reader.pages]
+        sheets = list(reader.pages)
     except ExtractError:
         raise
     except Exception as error:
         raise ExtractError("Could not read this PDF.") from error
+    pages = []
+    for i, sheet in enumerate(sheets):
+        step(i, len(sheets), False)
+        try:
+            pages.append((sheet.extract_text() or "").strip())
+        except Exception as error:
+            raise ExtractError("Could not read this PDF.") from error
 
     blank = [i for i, p in enumerate(pages) if len(p) < 20]
     used_ocr = False
     if blank:
         to_read = blank[:MAX_OCR_PAGES]
-        for i, png in zip(to_read, _render_pdf_pages(data, to_read)):
+        for n, (i, png) in enumerate(zip(to_read, _render_pdf_pages(data, to_read))):
+            step(n, len(to_read), True)
             text = ocr_image(png, quiet=True)
             if text:
                 pages[i] = text

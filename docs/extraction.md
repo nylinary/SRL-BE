@@ -40,5 +40,9 @@ language (~650 MB) — not needed for the tests.
 `image`, `gdoc`; `ocr` is true when some text came from OCR (the client then asks the
 user to check it). Errors are `400` with a readable `detail`, `413` over 20 MB.
 
+The mobile app uses `/api/extract/jobs/{id}` instead (`extract_jobs.py`): the file is handed
+over under a client-made UUID, read in a pool of two threads, and the result is polled, so a
+lost connection loses nothing. Jobs live in memory for 15 minutes, three per user.
+
 Tests: `uv run python tests/test_extract.py` (no DB, no network; the OCR checks SKIP
 without `tesseract`).
