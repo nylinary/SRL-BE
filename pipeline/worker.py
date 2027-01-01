@@ -190,9 +190,25 @@ def _report(run, ctx: Context, started: float, waiting: int) -> dict:
         "calls": len(usage),
         "usd": round(sum(row.get(money) or 0.0 for row in usage), 6),
         "usd_estimated": estimated,
+        "roles": _by_role(usage, money),
+        "critic": dict(run.judged),
         "seconds": round(time.time() - started, 2),
         "provider": getattr(ctx.llm, "name", ""),
     }
+
+
+def _by_role(usage: list[dict], money: str) -> dict[str, dict]:
+    """Each role's model, calls, tokens and price, to compare one model with another."""
+    out: dict[str, dict] = {}
+    for row in usage:
+        one = out.setdefault(str(row.get("role")), {
+            "model": row.get("model"), "calls": 0, "input": 0, "output": 0, "usd": 0.0})
+        one["calls"] += 1
+        one["input"] += sum(row.get(k) or 0 for k in (
+            "input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+        one["output"] += row.get("output_tokens") or 0
+        one["usd"] = round(one["usd"] + (row.get(money) or 0.0), 6)
+    return out
 
 
 def _counts(kinds: list[str]) -> dict[str, int]:

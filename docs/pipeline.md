@@ -74,7 +74,8 @@ pending ─claim─▶ running ─one pass─▶ done      nothing waits, nothin
   claimed again; every step resumes from its own output, so a second pass redoes nothing.
   `attempts` counts passes.
 - **What a pass did** is in `payload.last_pass`: steps run and skipped, errors, how many
-  answers it waits on, calls and (projected) money.
+  answers it waits on, calls and (projected) money — in all and per role (`roles`), and how
+  many cards the critic kept, fixed and archived (`critic`).
 
 The step rows and the run rows share `jobs` but never a `kind`, so the steps' resume
 checks (`JobRepository.has_done`) cannot mistake one for the other.

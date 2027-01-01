@@ -88,7 +88,8 @@ scoped to the caller: another owner's id answers `404`.
 A **run**: `{id, source_id, status, passes, last_pass, waiting_on, error, created_at,
 started_at, finished_at}`. `status` is `pending` → `running` → `done` | `waiting` (handoff
 answers outstanding; moves on by itself once one appears) | `failed`. `last_pass` is
-`{ran:{step:n}, skipped:{step:n}, waiting, calls, usd, usd_estimated, seconds,
+`{ran:{step:n}, skipped:{step:n}, waiting, calls, usd, usd_estimated,
+roles:{role:{model, calls, input, output, usd}}, critic:{ok, fixed, archived}, seconds,
 provider}`. `waiting_on` is a count.
 `error` is empty or the same "The run failed.": the reason stays in `jobs.error` and the log (Р92).
 

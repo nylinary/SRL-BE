@@ -188,7 +188,7 @@ class HandoffProvider:
         input_tokens = estimate_tokens(instruction) + estimate_tokens(source)
         output_tokens = estimate_tokens(answer)
         model = MODELS[tier]
-        per_in, per_out = PRICES.get(model, (0.0, 0.0))
+        per_in, per_out, _ = PRICES.get(model, (0.0, 0.0, 0.0))
         return {
             "role": role,
             "model": self.model_for(role),
@@ -279,7 +279,7 @@ class HandoffProvider:
             if tier is None:
                 continue
             model = MODELS[tier]
-            per_in, per_out = PRICES.get(model, (0.0, 0.0))
+            per_in, per_out, _ = PRICES.get(model, (0.0, 0.0, 0.0))
             input_tokens = estimate_tokens(request.read_text(encoding="utf-8"))
             output_tokens = estimate_tokens(answer_file.read_text(encoding="utf-8"))
             rows.append({

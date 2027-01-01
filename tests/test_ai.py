@@ -42,7 +42,7 @@ from ai import (  # noqa: E402
 )
 from ai.anthropic_provider import MODELS, PRICES, AnthropicProvider  # noqa: E402
 from ai.handoff_provider import HandoffProvider  # noqa: E402
-from ai.llm import CHEAP, DEFAULT_SYSTEM, ROLE_TIERS, STRONG, estimate_tokens  # noqa: E402
+from ai.llm import CHEAP, MEDIUM, DEFAULT_SYSTEM, ROLE_TIERS, STRONG, estimate_tokens  # noqa: E402
 from ai.openai_provider import OpenAICompatProvider  # noqa: E402
 
 failures: list[str] = []
@@ -69,7 +69,10 @@ for role in ("plan", "split", "facts", "cards", "synthesis", "critic", "judge",
 check("the yes/no roles are on the cheap tier",
       ROLE_TIERS["judge"] == ROLE_TIERS["moderation"] == CHEAP)
 check("the steps that shape the rest are on the strong tier",
-      all(ROLE_TIERS[r] == STRONG for r in ("plan", "split", "facts", "synthesis")))
+      all(ROLE_TIERS[r] == STRONG for r in ("plan", "outline", "split", "synthesis")))
+check("cards are written cheaply and checked by a stronger model (Р100)",
+      ROLE_TIERS["facts"] == ROLE_TIERS["cards"] == CHEAP
+      and ROLE_TIERS["critic"] == MEDIUM)
 check("every tier has a Claude model", set(MODELS) == {"strong", "medium", "cheap"})
 check("every Claude model has a price", all(m in PRICES for m in MODELS.values()))
 check("no date suffixes in model ids",
@@ -149,10 +152,10 @@ print("handoff provider")
 with tempfile.TemporaryDirectory() as tmp:
     handoff = HandoffProvider(root=tmp)
     check("needs no credential", handoff.configured is True)
-    check("labels its model by tier", handoff.model_for("facts") == "handoff:strong")
+    check("labels its model by tier", handoff.model_for("split") == "handoff:strong")
 
     try:
-        handoff.ask("facts", Facts, "Split this.", source="Декораторы оборачивают функции.")
+        handoff.ask("split", Facts, "Split this.", source="Декораторы оборачивают функции.")
         check("an unanswered request raises", False, "no exception")
     except AnswerPending as pending:
         request = pending.request_path
@@ -167,13 +170,13 @@ with tempfile.TemporaryDirectory() as tmp:
     answer = Path(tmp) / "answers" / f"{request.stem}.json"
     answer.write_text(json.dumps({"statements": ["Декоратор оборачивает функцию"]}),
                       encoding="utf-8")
-    parsed = handoff.ask("facts", Facts, "Split this.",
+    parsed = handoff.ask("split", Facts, "Split this.",
                          source="Декораторы оборачивают функции.")
     check("an answer on disk comes back parsed",
           parsed.statements == ["Декоратор оборачивает функцию"])
     check("nothing is pending any more", handoff.pending() == [])
     check("the same request is not asked twice",
-          handoff.ask("facts", Facts, "Split this.",
+          handoff.ask("split", Facts, "Split this.",
                       source="Декораторы оборачивают функции.").statements
           == parsed.statements)
 
@@ -187,12 +190,12 @@ with tempfile.TemporaryDirectory() as tmp:
     # A fenced answer is what a model writes when it forgets the instruction.
     answer.write_text('```json\n{"statements": ["ok"]}\n```', encoding="utf-8")
     check("a fenced answer is still accepted",
-          handoff.ask("facts", Facts, "Split this.",
+          handoff.ask("split", Facts, "Split this.",
                       source="Декораторы оборачивают функции.").statements == ["ok"])
 
     answer.write_text('{"statements": "not a list"}', encoding="utf-8")
     try:
-        handoff.ask("facts", Facts, "Split this.",
+        handoff.ask("split", Facts, "Split this.",
                     source="Декораторы оборачивают функции.")
         check("a wrong-shaped answer raises", False, "no exception")
     except LlmError as error:
@@ -201,7 +204,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
     # Changing the prompt by one word must be a new question, not a cache hit.
     try:
-        handoff.ask("facts", Facts, "Split this carefully.",
+        handoff.ask("split", Facts, "Split this carefully.",
                     source="Декораторы оборачивают функции.")
         check("a changed prompt asks again", False, "answered from cache")
     except AnswerPending:
@@ -262,7 +265,7 @@ openai = OpenAICompatProvider(base_url=base, api_key="secret-token",
                               models={"strong": "free/model-x", "medium": "m",
                                       "cheap": "c"})
 check("reports itself configured", openai.configured is True)
-result = openai.ask("facts", Facts, "Split this.", source="Текст.")
+result = openai.ask("split", Facts, "Split this.", source="Текст.")
 check("the answer is parsed", result.statements == ["одно"])
 check("a fenced reply from the endpoint is tolerated", result.statements == ["одно"])
 sent = calls[-1]
@@ -283,7 +286,7 @@ check("usage is recorded from the endpoint's numbers",
 check("and notes the schema was enforced server-side", usage["json_schema_mode"] is True)
 
 Stub.mode = "no_schema_mode"
-retried = openai.ask("facts", Facts, "Split this again.", source="Текст.")
+retried = openai.ask("split", Facts, "Split this again.", source="Текст.")
 check("an endpoint without json_schema mode is retried, not failed",
       retried.statements == ["одно"])
 check("the retry asks for a json object", calls[-1]["body"]["response_format"]["type"]
@@ -295,21 +298,21 @@ check("the degraded mode is visible in the report",
 
 Stub.mode = "garbage"
 try:
-    openai.ask("facts", Facts, "Nonsense.", source="Текст.")
+    openai.ask("split", Facts, "Nonsense.", source="Текст.")
     check("an answer the schema rejects raises", False, "no exception")
 except LlmError as error:
     check("an answer the schema rejects names the model", "free/model-x" in str(error))
 
 Stub.mode = "empty"
 try:
-    openai.ask("facts", Facts, "Empty.", source="Текст.")
+    openai.ask("split", Facts, "Empty.", source="Текст.")
     check("an empty reply raises", False, "no exception")
 except LlmError as error:
     check("an empty reply reports the finish reason", "length" in str(error))
 
 Stub.mode = "server_error"
 try:
-    openai.ask("facts", Facts, "Boom.", source="Текст.")
+    openai.ask("split", Facts, "Boom.", source="Текст.")
     check("a 500 raises", False, "no exception")
 except LlmError as error:
     check("a 500 is reported with its status", "500" in str(error))
@@ -319,12 +322,12 @@ print("openai-compatible adapter (misconfiguration)")
 bare = OpenAICompatProvider(base_url="", api_key="", models={})
 check("reports itself unconfigured", bare.configured is False)
 try:
-    bare.ask("facts", Facts, "x")
+    bare.ask("split", Facts, "x")
     check("a missing base url raises", False, "no exception")
 except LlmError as error:
     check("the error names LLM_BASE_URL", "LLM_BASE_URL" in str(error))
 try:
-    OpenAICompatProvider(base_url=base, models={}).ask("facts", Facts, "x")
+    OpenAICompatProvider(base_url=base, models={}).ask("split", Facts, "x")
     check("a missing model raises", False, "no exception")
 except LlmError as error:
     check("the error names the tier's variable", "LLM_MODEL_STRONG" in str(error))

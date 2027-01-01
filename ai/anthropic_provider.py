@@ -18,18 +18,18 @@ import os
 from .llm import CHEAP, MEDIUM, STRONG, DEFAULT_SYSTEM, LlmError, T, check_role
 
 # Tier → model. Opus for the steps that decide the shape of everything after them,
-# Haiku for the ones that answer yes/no about a sentence.
+# Haiku for yes/no about a sentence and for the cards that Sonnet then checks (Р100).
 MODELS: dict[str, str] = {
     STRONG: "claude-opus-5-5",
     MEDIUM: "claude-sonnet-5-5",
     CHEAP: "claude-haiku-5-5",
 }
 
-# USD per 1M tokens: (input, output). Cache reads are a tenth of input, writes 1.25×.
-PRICES: dict[str, tuple[float, float]] = {
-    "claude-opus-5-5": (4.0, 20.0),
-    "claude-sonnet-5-5": (2.0, 10.0),
-    "claude-haiku-5-5": (0.10, 0.50),
+# USD per 1M tokens: (input, output, cache read). Cache writes are 1.25× of input.
+PRICES: dict[str, tuple[float, float, float]] = {
+    "claude-opus-5-5": (4.0, 20.0, 0.20),
+    "claude-sonnet-5-5": (2.0, 10.0, 0.10),
+    "claude-haiku-5-5": (0.10, 0.50, 0.01),
 }
 
 
@@ -133,14 +133,14 @@ class AnthropicProvider:
         rates = PRICES.get(model)
         if rates is None or usage is None:
             return None
-        per_in, per_out = rates
+        per_in, per_out, per_cached = rates
         plain = getattr(usage, "input_tokens", 0) or 0
         cached = getattr(usage, "cache_read_input_tokens", 0) or 0
         written = getattr(usage, "cache_creation_input_tokens", 0) or 0
         out = getattr(usage, "output_tokens", 0) or 0
         million = 1_000_000
         return round(
-            (plain * per_in + cached * per_in * 0.1 + written * per_in * 1.25
+            (plain * per_in + cached * per_cached + written * per_in * 1.25
              + out * per_out) / million,
             6,
         )

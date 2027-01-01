@@ -43,8 +43,8 @@ sites.
 |---|---|---|
 | `plan` | document → tree of topics | strong |
 | `split` | topic text → passages, one thought each | strong |
-| `facts` | passage → atomic statements, core/detail | strong |
-| `cards` | fact → 1–2 atomic cards | strong |
+| `facts` | passage → atomic statements, core/detail | cheap (Р100) |
+| `cards` | fact → 1–2 atomic cards, each then judged by `critic` | cheap (Р100) |
 | `synthesis` | topic → synthesis card + checklist points | strong |
 | `critic` | is this card faithful, unambiguous, hint-free? | medium |
 | `lists` | uncarded detail facts → one enumeration card per list (step 7b, Р27) | strong |
@@ -59,7 +59,8 @@ knob. Per-step levels are a stage-2 decision: they only mean something once a re
 been measured.
 
 `cost_report()` returns one row per call — that is where the pipeline's cost measurement
-comes from.
+comes from. A background run keeps the sums per role in `last_pass.roles` (model, calls, tokens,
+price) and the critic's verdicts in `last_pass.critic`.
 
 ## The providers
 
@@ -81,7 +82,8 @@ Tier → model, with USD per 1M tokens (input/output):
 | medium | `claude-sonnet-5-5` | $2 / $10 |
 | cheap | `claude-haiku-5-5` | $0.10 / $0.50 |
 
-Cache reads are charged a tenth of the input rate and cache writes 1.25×, which is what
+Cache reads are charged $0.20 / $0.10 / $0.01 per 1M (strong / medium / cheap) and cache writes
+1.25× of input, which is what
 `cost_report()`'s `usd` already accounts for. Override a tier with `LLM_MODEL_STRONG` and
 friends.
 

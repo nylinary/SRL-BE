@@ -50,7 +50,7 @@ from gitbook.store import ReviewStore  # noqa: E402
 from knowledge_api import build_router  # noqa: E402
 from pipeline.on_demand import _tidy, source_blocks  # noqa: E402
 from pipeline.schemas import Outline  # noqa: E402
-from pipeline.worker import Worker  # noqa: E402
+from pipeline.worker import _by_role, Worker  # noqa: E402
 from reading import ReadingRepository  # noqa: E402
 
 with psycopg.connect(URL, autocommit=True) as conn:
@@ -281,6 +281,12 @@ for c in mine:
 ask(book, "cards", "1")
 check("asked again, it is finished", worker.run_once().status == "done")
 it = items(book)["Протокол итератора"]
+report = JobRepository(engine).get(USER, it["run"]["id"]).payload["last_pass"]
+check("the run keeps the critic's verdicts (Р100)", report["critic"].get("ok", 0) >= 1, str(report))
+use = {"model": "m", "input_tokens": 2, "cache_read_input_tokens": 3, "output_tokens": 5, "usd": 0.5}
+check("…and sums tokens and price per role",
+      _by_role([{"role": "cards", **use}, {"role": "cards", **use}], "usd")
+      == {"cards": {"model": "m", "calls": 2, "input": 10, "output": 10, "usd": 1.0}})
 check("two cards, both kept: they had been answered", it["cards"] == 2, str(it))
 check("the other topic has none", items(book)["Генераторы"]["cards"] == 0)
 check("no draft any more", catalogue()["Протокол итератора"]["draft"] is None)

@@ -144,6 +144,8 @@ class Run:
     errors: list[str] = field(default_factory=list)
     done: list[str] = field(default_factory=list)
     skipped: list[str] = field(default_factory=list)
+    # What the critic decided about the cards this pass: ok / fixed / archived.
+    judged: dict[str, int] = field(default_factory=dict)
 
     def step(self, kind: str, payload: dict, call):
         """Run one step, turning its two expected outcomes into recorded state.
@@ -1001,8 +1003,11 @@ def write_topic_cards(run: Run, topic: Topic, passages: list[Passage]) -> None:
         elif ctx.jobs.has_done(ctx.user_id, "critic", "passage_id", passage.id):
             run.skip("critic")
         else:
-            run.step("critic", {"passage_id": passage.id},
-                     lambda t=topic, p=passage, c=cards: criticise(ctx, t, p, c))
+            verdicts = run.step("critic", {"passage_id": passage.id},
+                                lambda t=topic, p=passage, c=cards:
+                                    criticise(ctx, t, p, c))
+            for verdict, count in (verdicts or {}).items():
+                run.judged[verdict] = run.judged.get(verdict, 0) + count
 
     # Only once the topic has core facts: otherwise the step would do nothing and
     # still be logged as done, which makes the run log lie about what happened.

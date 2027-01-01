@@ -14,7 +14,8 @@ Two indirections make that possible:
 
 - **Roles map to a tier, not to a model** (:data:`ROLE_TIERS`). A role says how hard its
   job is — ``strong`` for the steps that decide the shape of everything after them,
-  ``cheap`` for the ones that answer yes/no on a short string. Each provider then maps
+  ``cheap`` for yes/no on a short string and for the cards, which the ``medium`` critic
+  checks one by one. Each provider then maps
   the three tiers onto its own catalogue, so swapping vendors is a setting and not a
   rewrite of eight call sites.
 - **Schemas, not prose.** A malformed answer fails at the boundary with the schema's own
@@ -40,8 +41,8 @@ ROLE_TIERS: dict[str, str] = {
     "plan": STRONG,       # document → tree of topics: the shape of everything after
     "outline": STRONG,    # document → its contents, for learning on request (Р90)
     "split": STRONG,      # topic text → passages, one thought each
-    "facts": STRONG,      # passage → atomic statements, core/detail
-    "cards": STRONG,      # fact → 1–2 atomic cards
+    "facts": CHEAP,       # passage → atomic statements, core/detail (Р100)
+    "cards": CHEAP,       # fact → 1–2 atomic cards; the critic mends them (Р100)
     "synthesis": STRONG,  # topic → synthesis card + its checklist points
     "lists": STRONG,      # uncarded detail facts → one enumeration card per list (Р27)
     "critic": MEDIUM,     # is this card faithful, unambiguous, hint-free?
