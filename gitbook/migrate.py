@@ -1,6 +1,6 @@
 """Running Alembic from inside the process.
 
-The deploy runs ``alembic upgrade head`` from the shell (see ``railway.json``), but local
+The deploy runs ``alembic upgrade head`` from the shell (see ``.railway/railway.ts``), but local
 development and the test suites need the same thing in-process, against a URL they
 choose. Everything here is a thin wrapper over Alembic's own API — there is no second
 implementation of migrations anywhere.

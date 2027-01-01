@@ -183,7 +183,7 @@ A user therefore never sees another user's cards, schedule, history, or weights.
 
 The schema is owned by **Alembic** (`alembic.ini`, `migrations/`). `make_engine()` creates
 nothing: it hands back a pooled engine and nothing else. Migrations run on deploy, before
-the app starts (`railway.json` → `alembic upgrade head && uvicorn …`).
+the app starts (the service's start command, `.railway/railway.ts` → `alembic upgrade head && uvicorn …`).
 
 The URL comes from the environment — `ALEMBIC_DATABASE_URL`, else `DATABASE_URL` — never
 from `alembic.ini`, which deliberately holds no URL. In-process callers (tests, scripts)

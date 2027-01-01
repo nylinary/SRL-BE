@@ -3,12 +3,35 @@
 Deployed on **Railway** (backend + frontend as separate services, plus a Postgres
 plugin). The backend is API-only; the frontend is a separate origin that calls it.
 
-- `build.buildCommand`: `uv sync --extra optimizer --locked --no-dev`
-- `deploy.startCommand`: `alembic upgrade head && uvicorn main:app --host 0.0.0.0 --port $PORT`
+- Build command: `uv sync --extra optimizer --locked --no-dev`
+- Start command: `alembic upgrade head && uvicorn main:app --host 0.0.0.0 --port $PORT`
+- Restart policy: on failure
 
 The schema is owned by Alembic and applied **before** the app starts; the app itself
 creates no tables. A failed migration therefore fails the deploy instead of leaving a
 half-migrated database serving traffic.
+
+## Service settings (`.railway/railway.ts`)
+
+The commands above live in the **service's own settings on Railway**; `.railway/railway.ts`
+(Infrastructure as Code) describes them in the repo. It replaced `railway.json`, which
+Railway stops reading on 2027-01-01.
+
+- Railway does **not** read this file during a deploy. Editing it and pushing changes
+  nothing until it is applied with Railway CLI 5.42.1+, from a folder linked to the right
+  environment (the `railway/iac` import comes from the npm package `railway`):
+
+  ```bash
+  railway status          # check the environment first
+  railway config plan     # show the difference, changes nothing
+  railway config apply    # apply it
+  ```
+
+- `partial = "SRL-BE"`: the file owns this service only, never `SRL-FE` or Postgres.
+- `variables: { managed: false }`: environment variables are set in Railway, not here.
+- The branch and domain depend on the environment: `rework` in dev, `main` in prod.
+- Prod (`main`) still uses `railway.json`. Put the same commands into the prod service's
+  settings **before** merging `rework` into `main`.
 
 ## Environment variables
 
@@ -111,6 +134,4 @@ see [data-model.md](data-model.md#migrations--alembic).
 ## Environments
 
 The Railway project `SRL` has two environments, **dev** and **prod**, each with its own
-Postgres. Both `SRL-BE` services currently deploy from the `main` branch of
-`nylinary/SRL-BE`, so a feature branch (e.g. `rework`) deploys nowhere until its service
-is pointed at it.
+Postgres. `SRL-BE` deploys from `rework` in dev and from `main` in prod.
