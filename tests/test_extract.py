@@ -202,6 +202,31 @@ def test_jobs_outlive_the_request():
     assert jobs.get("me", "1") is None and jobs.get("me", str(MAX_PER_USER + 1)) is not None
 
 
+def test_pictures_in_a_book_are_not_read():
+    import pypdfium2 as pdfium
+    from PIL import Image, ImageDraw
+
+    def book(written: int, pictures: int) -> bytes:
+        image = Image.new("RGB", (300, 400), "white")
+        ImageDraw.Draw(image).rectangle((50, 50, 200, 200), fill="black")
+        buf, out = io.BytesIO(), io.BytesIO()
+        image.save(buf, format="PDF", save_all=True, append_images=[image] * (pictures - 1))
+        pdf = pdfium.PdfDocument(_pdf(written))
+        pdf.import_pages(pdfium.PdfDocument(buf.getvalue()))
+        pdf.save(out)
+        return out.getvalue()
+
+    calls = []
+    real, extract._recognize = extract._recognize, lambda image: calls.append(1) or "words on a scanned page"
+    try:
+        r = extract_file("book.pdf", book(4, 2))        # a third: pictures
+        assert not calls and not r.ocr and r.skipped == 0 and "page 4" in r.text, r
+        r = extract_file("scan.pdf", book(3, 2))        # more: a scan with some pages typed
+        assert len(calls) == 2 and r.ocr and "page 3" in r.text and "scanned" in r.text, r
+    finally:
+        extract._recognize = real
+
+
 def test_title_of_a_file():
     of = extract.title_of
     assert of("Терапия самооценки (Мелани Фен. (z-library.sk_ 1lib.sk_ z-lib.sk).pdf") == "Терапия самооценки"

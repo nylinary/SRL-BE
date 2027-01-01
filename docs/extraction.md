@@ -7,7 +7,7 @@ as for pasted text. So the pipeline never sees a file, and nothing about a file 
 
 | Input | How it is read |
 |---|---|
-| PDF | Text layer via `pypdfium2` (pdfium); words cut at a line end are joined. A page with no text but with something drawn on it (a scan) is rendered at 200 dpi and read by OCR, side by side (8 at once with Claude), at most 30 pages per file; the rest are counted in `skipped`. Password-protected PDFs are refused. |
+| PDF | Text layer via `pypdfium2` (pdfium); words cut at a line end are joined. Pages with no text but with something drawn on them are left alone as pictures, unless they are more than a third of the non-empty pages: then the file is a scan, and each of them is rendered at 200 dpi and read by OCR, side by side (8 at once with Claude), at most 30 pages per file; the rest are counted in `skipped`. Password-protected PDFs are refused. |
 | TXT, MD (and any NUL-free text) | Decoded as UTF-16 (with BOM), UTF-8, cp1251, latin-1 — the same rules as reading uploads. |
 | DOCX | `word/document.xml` read directly (no library): paragraphs, line breaks, tables (`a | b`), headings → `#`, list items → `- `. Old binary `.doc` is refused with a hint. |
 | Images: PNG, JPEG, WEBP, HEIC/HEIF, GIF, BMP, TIFF | Pillow (+ `pillow-heif` for iPhone photos), EXIF rotation applied, scaled to ≤ 2600 px, then OCR. |

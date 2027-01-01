@@ -6,8 +6,9 @@ runs. Nothing is stored by this module.
 
 Formats:
 
-- **PDF** — the text layer (pdfium); a page without one (a scan) is rendered and read by OCR,
-  several pages at a time.
+- **PDF** — the text layer (pdfium); if too many pages have none, the file is a
+  scan, and those are rendered and read by OCR, several at a time. In an ordinary book they are
+  pictures and are left alone.
 - **Plain text** — .txt, .md and anything else without NUL bytes.
 - **Word** — .docx (paragraphs and table cells, from the XML; no extra library). The old
   binary .doc is refused with a hint to save as .docx.
@@ -40,6 +41,7 @@ from xml.etree import ElementTree
 log = logging.getLogger("srl.api")
 
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
+SCAN_SHARE = 1 / 3          # a PDF with more pages than this without text is a scan (Р97)
 MAX_OCR_PAGES = 30          # scanned PDF pages read by OCR, at most
 OCR_AT_ONCE = 8             # pages waiting for Claude at the same time
 MAX_IMAGE_SIDE = 2600       # px; larger images are scaled down before OCR
@@ -59,7 +61,7 @@ class Extracted:
     text: str
     kind: str          # pdf | text | docx | image | gdoc
     ocr: bool = False  # some of the text came from OCR
-    skipped: int = 0   # PDF pages that look like scans but were not read
+    skipped: int = 0   # pages of a scanned PDF that were not read
 
     def out(self) -> dict:
         return {"title": self.title, "text": self.text, "kind": self.kind,
@@ -146,7 +148,8 @@ _PDFIUM = threading.Lock()
 
 
 def _pdf(data: bytes, on_page=None) -> tuple[str, bool, int]:
-    """The text layer page by page; pages without text go to OCR. → text, used OCR, pages missed."""
+    """The text layer page by page; in a scan, pages without text go to OCR. → text, used OCR,
+    pages of the scan missed."""
     import pypdfium2 as pdfium
 
     step = on_page or (lambda done, total, ocr: None)
@@ -175,6 +178,9 @@ def _pdf(data: bytes, on_page=None) -> tuple[str, bool, int]:
             pages.append(text)
         pages = _join_hyphens(pages)
         layer = time.monotonic() - began
+        pictures, written = len(scans), sum(1 for p in pages if len(p) >= 20)
+        if pictures <= SCAN_SHARE * (pictures + written):
+            scans = []                          # a book with pictures: its text is all here
         read, failed = _ocr_pages(pdf, scans[:MAX_OCR_PAGES], step)
         for i, text in read.items():
             if text:
@@ -184,7 +190,7 @@ def _pdf(data: bytes, on_page=None) -> tuple[str, bool, int]:
             pdf.close()
     skipped = len(scans) - len(read)
     log.warning("pdf: %d pages, text layer %.1f s; %d without text, %d read by %s in %.1f s", total,
-                layer, len(scans), len(read), ocr_provider(), time.monotonic() - began - layer)
+                layer, pictures, len(read), ocr_provider(), time.monotonic() - began - layer)
     text = _tidy("\n\n".join(p for p in pages if p))
     if not text:
         raise failed or ExtractError("No text found in this PDF.")
