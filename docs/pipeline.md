@@ -39,6 +39,9 @@ refuses to guess whose they are.
 
 Nesting from step 3 is written as `part_of` edges; step 9 adds the `related` ones.
 
+Step 4 divides the text, it does not condense it: the passages are all the learner reads, and
+steps 5, 6 and 8 see only them, never the source (Р99). Dense text gets more passages.
+
 Step 4 rejects a passage that ends on an announcement (its last line ends with a colon, as in
 "Есть два (три) способа:") — the list or code it announces was left out. The split is
 asked once more with the problem named; if the second answer repeats it, such a passage

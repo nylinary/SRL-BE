@@ -91,7 +91,7 @@ class PassageDraft(BaseModel):
 
 
 class PassageSplit(BaseModel):
-    """Step 4 — the topic's text as 3–8 passages, one thought each."""
+    """Step 4 — the topic's text as passages, one thought each: all of it, divided, not condensed."""
 
     passages: list[PassageDraft]
     dropped: str = Field(

@@ -138,15 +138,20 @@ The topic's scope: {scope}
 
 Rules:
 
+- the passages are ALL the learner reads before the cards; they never see the source. So
+  every fact of the topic stays: each number, limit, name, condition, reason, exception
+  and example. This is a division of the text, not a summary of it;
 - one thought per passage: a passage is what you would read once before being asked
-  about it. Usually that means 3 to 8 passages, but return **fewer if the topic holds
-  fewer thoughts** — splitting a code sample away from the thought it illustrates to
-  reach a number is worse than answering with two passages;
-- use the source's own words. Reorder and drop, do not rewrite; keep code blocks whole
-  and attached to the passage that explains them;
+  about it. Usually that means 3 to 8 passages. A text that is dense and does not get
+  shorter without losing facts gets MORE passages, never thinner ones; return **fewer if
+  the topic holds fewer thoughts** — splitting a code sample away from the thought it
+  illustrates to reach a number is worse than answering with two passages;
+- use the source's own words. Reorder and drop filler, do not rewrite or condense;
+  keep code blocks whole and attached to the passage that explains them;
 - a code sample without its explanation is not a passage. Put them together;
-- cut filler: greetings, repetition, "as we said above", the author's asides. List what
-  you cut in `dropped`;
+- filler is only what teaches nothing: greetings, word-for-word repetition, "as we said
+  above", the author's asides. A minor detail is not filler. List what you cut in
+  `dropped`;
 - text outside this topic's scope is not yours to split: leave it out and say so in
   `dropped`;
 - never end a passage on a line that announces something ("There are three ways:", a
@@ -224,6 +229,9 @@ Further rules:
 - questions and answers are Markdown. Use a fenced code block when the answer IS code;
 - never ask about the source itself ("what does the text say about…"). Ask about the
   subject;
+- the passage is all the learner has read. Whoever has read it can answer every question:
+  neither the question nor the answer relies on anything it does not say. A term the
+  passage uses counts as known;
 - if a fact cannot be made into a card that satisfies the rules, skip it rather than
   writing a bad card. Skipping is a result; a vague card is not.
 
@@ -320,7 +328,9 @@ def critic(title: str) -> str:
 
 A card is NOT ok when any of these holds — use these exact labels in `problems`:
 
-- `unsupported` — the answer says something the passage does not support;
+- `unsupported` — the question or the answer needs something the passage does not say. The
+  learner reads the topic's text and nothing else, so being true is not enough. A term
+  the passage uses counts as known;
 - `ambiguous` — more than one answer would be correct as the question is worded;
 - `hint-in-question` — the question contains or telegraphs its answer;
 - `not-atomic` — the answer carries more than one fact, or a list of more than three;
@@ -329,8 +339,8 @@ A card is NOT ok when any of these holds — use these exact labels in `problems
 {ATOMICITY_RULES}
 
 For every card that is not ok, give `fixed_question` and `fixed_answer` IF the card can
-be saved by rewording. Leave them empty when the problem is the card's existence, not
-its wording — a card that is unsupported or duplicate is usually not fixable, and
+be saved by rewording, and use only what the passage says in them too. Leave them empty
+when the problem is the card's existence, not its wording — a card that is unsupported or duplicate is usually not fixable, and
 dropping it is the right answer.
 
 Be strict. A card you pass goes into the owner's memory for years.
